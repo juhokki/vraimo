@@ -1,0 +1,12 @@
+{
+  "xtream": {
+    "baseUrl": "http://provider.example.com:8080",
+    "username": "your-username",
+    "password": "your-password"
+  },
+  "saveFolder": "./recordings",
+  "port": 8080,
+  "ffmpegPath": "ffmpeg",
+  "dataDir": "./data",
+  "channelCacheTtlMinutes": 360
+}
