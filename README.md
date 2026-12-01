@@ -24,6 +24,37 @@ npm start        # serves frontend and API on the configured port
 
 Config is read from `config.json` in the project root, or from the path in the `CONFIG_PATH` environment variable. Relative paths in config are resolved against the config file's folder.
 
+## Android app
+
+A native app for phones, tablets and Android TV / Google TV (Android 14+) is in [android/](android/). It covers everything the web interface does, and has a separate remote-friendly UI on TV.
+
+Build it with the Android SDK and a JDK 17+ (for example the one bundled with Android Studio):
+
+```sh
+cd android
+./gradlew assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Or open the `android` folder in Android Studio. On first launch, enter the server address, e.g. `http://192.168.1.10:8080`. You can change it later under Settings.
+
+### Testing on the emulator
+
+With the server running (`npm run dev`):
+
+```sh
+emulator -list-avds              # in <Android SDK>/emulator
+emulator -avd <name>             # wait for the home screen
+cd android
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb reverse tcp:8080 tcp:8080    # repeat after each emulator restart
+```
+
+Open Vraimo on the emulator and enter `localhost:8080` as the server address. On a TV emulator, the arrow keys act as the D-pad, Enter selects and Esc goes back.
+
+The emulator's video decoder may fail on some 1080p channels ("could not decode the video"); real devices decode them in hardware.
+
 ## Notes
 
 - Only one recording runs at a time (provider connection limit = 1); overlapping schedules are rejected.
