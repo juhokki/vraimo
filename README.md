@@ -24,6 +24,44 @@ npm start        # serves frontend and API on the configured port
 
 Config is read from `config.json` in the project root, or from the path in the `CONFIG_PATH` environment variable. Relative paths in config are resolved against the config file's folder.
 
+### Running as a systemd service
+
+Example unit, assuming the project is checked out and built in `/opt/vraimo` and runs as a `vraimo` user. Save it as `/etc/systemd/system/vraimo.service`:
+
+```ini
+[Unit]
+Description=Vraimo IPTV server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vraimo
+Group=vraimo
+WorkingDirectory=/opt/vraimo
+ExecStart=/usr/bin/node server/dist/index.js
+# Optional: keep the config outside the checkout
+# Environment=CONFIG_PATH=/etc/vraimo/config.json
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=5
+# Give ffmpeg time to finish recordings and clean up on stop
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then enable and start it:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now vraimo
+journalctl -u vraimo -f      # follow the logs
+```
+
+`ExecStart` runs node directly rather than `npm start` so that SIGTERM from `systemctl stop` reaches the server, which then stops recordings and live streams cleanly. Use `which node` to find the right node path if it isn't `/usr/bin/node` (for example with nvm).
+
 ## Clients
 
 - Web
