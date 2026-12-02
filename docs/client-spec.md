@@ -1,0 +1,418 @@
+# Vraimo client feature spec
+
+What a Vraimo client must do, page by page. Use it to build a new client and to check that an existing
+one is complete. The web client (`web/`) is the reference implementation: when this spec and the web
+client disagree, raise it and fix one of them.
+
+## How to use this spec
+
+- Each feature has an ID (for example `CH-04`). To verify a client, copy the checklists and mark each item
+  pass, fail or not applicable, with a note for anything that differs.
+- Layout is up to the client. A phone, tablet or TV client can arrange things differently, but every
+  feature must be reachable and must behave as described. Texts in quotes are the web client's wording.
+  Other clients may reword them but should keep the meaning.
+- "Small screens" means a layout with one pane at a time (web: under 1024 px wide). "Large screens" means
+  side-by-side panes.
+- [Server rules](#server-rules-for-clients) at the end lists the API behaviour a client depends on: ids,
+  keep-alive, stop reasons and polling.
+
+## Contents
+
+1. [App-wide](#1-app-wide)
+2. [Channel search](#2-channel-search)
+3. [Channels page](#3-channels-page)
+4. [Channel page](#4-channel-page)
+5. [Record dialog](#5-record-dialog)
+6. [Schedules page](#6-schedules-page)
+7. [Recordings page](#7-recordings-page)
+8. [Recording player page](#8-recording-player-page)
+9. [Server rules for clients](#server-rules-for-clients)
+
+---
+
+## 1. App-wide
+
+- [ ] **APP-01 Navigation.** Three main sections: Channels, Schedules and Recordings. The app opens on
+  Channels, and unknown addresses or deep links go to Channels.
+- [ ] **APP-02 Client id.** On first run, generate a random UUID v4 and store it permanently on the
+  device. Send it as the `X-Client-Id` header on every API request. If storage is unavailable, keep one id
+  for the lifetime of the app session. The server uses it to tell "this device" from "another device".
+- [ ] **APP-03 Live status.** Poll `GET /api/live/status` every 5 seconds while the app is open, and share
+  the result between all pages. It tells the client whether a recording is running and who is watching
+  live TV.
+- [ ] **APP-04 Recording banner.** While a recording is running, every page shows a banner:
+  "Recording ‹title› · ‹channel›". The channel name is left out when it equals the title. The banner has a
+  "Watch recording" button that opens the [recording player](#8-recording-player-page). Hide the banner on
+  that recording's own player page.
+- [ ] **APP-05 Live banner.** When live TV is being watched on another device (`live.others > 0`) and this
+  client is not playing that channel, every page shows "‹channel› is being watched on another device" with
+  a "Join" button. Join opens the [channel page](#4-channel-page) and starts playback.
+- [ ] **APP-06 Toasts.** After an action succeeds, show a short confirmation for about 2.5 seconds without
+  blocking the screen. Only one toast shows at a time, and a new one replaces the current one. Never use a
+  toast for errors. The messages are listed with each action below.
+- [ ] **APP-07 Errors stay where the action was taken.** If an action in a dialog fails, keep the dialog
+  open and show the server's `error` message in it, so the user can retry or cancel.
+- [ ] **APP-08 Confirmations.** Ask before deleting a schedule, stopping a recording, deleting a recording,
+  taking over live TV from another device, and starting a recording now while someone is watching live TV.
+  Each confirmation names the item it affects and explains the consequence.
+
+## 2. Channel search
+
+Search must be reachable from every page. The web client has a search field in the top bar on large
+screens and a Search tab that opens a full-screen search on small screens.
+
+- [ ] **SRCH-01 Channel list.** Load all channels (`GET /api/channels`) the first time search is opened,
+  and keep the list for the rest of the session. If loading fails, show the error and try again the next
+  time search is opened.
+- [ ] **SRCH-02 Matching.** Match the channel name, ignoring case, anywhere in the name. Show at most 30
+  results, and nothing while the query is empty.
+- [ ] **SRCH-03 Result rows.** Each result shows the channel logo, the channel name and the programme on
+  now. Load the programme on now only for visible rows (`GET /api/epg/now-next?ids=`, at most 50 ids per
+  request), and load it again when that programme ends.
+- [ ] **SRCH-04 Opening a result.** Choosing a result closes search, clears the query, opens the
+  [channel page](#4-channel-page) and starts live playback ([CHD-03](#4-channel-page)).
+- [ ] **SRCH-05 Keyboard and remote.** Up and Down move the highlight and wrap around the list. Enter or OK
+  opens the highlighted result. Escape or Back works in two steps in an inline search field: the first
+  press clears the query, the next closes the results. A full-screen search closes at once.
+- [ ] **SRCH-06 States.** Show "Loading channels…" while the list loads, "No channels found" when nothing
+  matches, and the error message when loading failed.
+
+## 3. Channels page
+
+Categories and a programme guide for the channels in the selected category.
+
+### Categories
+
+- [ ] **CH-01 Sections.** The category list has two sections that can be collapsed: "Favorites" (open by
+  default) and "All categories" (collapsed by default). Remember on the device which sections are open.
+- [ ] **CH-02 Favorites section.** List the favorite categories in the provider's order
+  (`GET /api/favorites/categories` returns their ids). When there are none, show the hint "Tap ☆ on a
+  category to add it here".
+- [ ] **CH-03 All categories.** List every category (`GET /api/categories`) in the provider's order. Mark
+  favorites with a star.
+- [ ] **CH-04 Toggling a favorite.** A star button next to the open category's name adds it to or removes
+  it from favorites (`PUT` / `DELETE /api/favorites/categories/:id`). Update the list at once. If saving
+  fails, undo the change and show "Could not update favorites: ‹error›". Favorites are stored on the
+  server and shared by all devices.
+- [ ] **CH-05 Selecting a category.** Selecting a category shows its channels
+  (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
+- [ ] **CH-06 Small screens.** The category list and the guide are separate views. Opening a category is a
+  navigation step, so the system Back button and the back button in the guide header both return to the
+  list.
+- [ ] **CH-07 Large screens.** The list and the guide are side by side. With no category chosen, open the
+  first favorite, or the first category if there are no favorites.
+- [ ] **CH-08 Returning to the page.** Coming back (Back) from a channel opened from the guide restores the
+  selected category. On large screens it also scrolls the list to that category in the section it was
+  picked from: Favorites or All categories.
+- [ ] **CH-09 Refresh.** A refresh button reloads the channel list from the provider
+  (`GET /api/channels?refresh=true`), then reloads the categories and the current category's channels. It
+  shows that it is busy and can't be pressed again until done.
+- [ ] **CH-10 States.** Show "Loading categories…", "Loading channels…", the error message on failure, and
+  "No channels in this category" when a category is empty.
+
+### Programme guide
+
+- [ ] **CH-11 Grid.** One row per channel, with the logo and name in a fixed first column. A horizontal
+  timeline starts at the current half hour and has 30-minute time labels. The first label of each day also
+  shows the day ("Tue 3 Dec"). The timeline covers at least 6 hours, extends to the end of the latest guide
+  data, and is at most 48 hours long.
+- [ ] **CH-12 Programmes.** Each programme shows its title and time range ("20:00 – 21:00") and is sized to
+  its length. The programme on now is highlighted, with a progress bar. A "now" line marks the current
+  time. Everything updates every minute.
+- [ ] **CH-13 Jump to now.** A "Now" button scrolls the timeline back to the current time.
+- [ ] **CH-14 Loading guide data.** Load guide data only for visible rows, plus a margin, in batches of at
+  most 50 channels (`GET /api/epg?ids=`). Load each channel's data again after 15 minutes. Show a
+  placeholder until a row's data arrives, "No guide data" when a channel has none, and a "Loading guide…"
+  indicator while visible rows are loading for the first time.
+- [ ] **CH-15 Long lists.** Render channels in pages of about 100 and add more as the user scrolls.
+- [ ] **CH-16 Category change.** Changing category scrolls the guide back to the top and to the current
+  time.
+- [ ] **CH-17 Opening a channel.** Choosing a channel name, or the programme on now, opens the
+  [channel page](#4-channel-page) and starts live playback.
+- [ ] **CH-18 Programme dialog.** Choosing a later programme opens a dialog with the channel logo and name,
+  the programme title, the full date and time ("Tuesday 3 Dec · 20:00 – 21:00"), and the description. It
+  has two buttons: "Open channel" (opens the channel and starts playback) and "Record" (opens the
+  [Record dialog](#5-record-dialog) filled in for this programme, see [SF-02](#5-record-dialog)). Close,
+  Escape, Back and tapping outside all close the dialog.
+
+## 4. Channel page
+
+Live TV for one channel, its audio and subtitle choices, and its programme guide.
+
+### Header
+
+- [ ] **CHD-01 Header.** The header has a back button, the channel logo and name, and a "Record" button.
+  - Back returns to the Channels page. If the channel was opened from the guide, the same category and
+    section are selected again ([CH-08](#3-channels-page)). From search or the live banner, the page opens
+    with its default selection.
+  - "Record" opens the [Record dialog](#5-record-dialog) for a manual recording: title = channel name,
+    start = now, 60 minutes. It is disabled while any recording is running, with "A recording is in
+    progress" as the explanation.
+
+### Player area
+
+- [ ] **CHD-02 Preview.** When not playing, the player area shows the channel logo, a play button, a "LIVE"
+  badge and the title of the programme on now. Play starts live TV.
+- [ ] **CHD-03 Autoplay.** When the page is opened from the guide, from search or from the live banner,
+  start live TV automatically once the live status is known, unless a recording is running.
+  - Don't restart if this client is already playing this channel.
+  - Don't autoplay again when the page is reloaded or reached with back or forward navigation.
+- [ ] **CHD-04 Starting live TV.** Send `POST /api/live/:channelId`. If this client already has a viewer id
+  (playing before, or switching channel), pass it as `replaces`, so the client never counts as "another
+  device" to itself.
+  - Show "Starting live stream…" while waiting.
+  - Play the returned `playlistUrl` as-is with an HLS player (see [keep-alive](#live-tv)).
+  - After it starts, load the channel's audio and subtitle tracks again, because the server learns them
+    from the stream.
+- [ ] **CHD-05 Taking over from another device.** If starting fails with 409 and `details.code` is
+  `live_busy`, ask "Take over live TV?". Show the channel being watched and on how many other devices, and
+  explain that watching this channel stops it for them. "Take over" starts again with `takeover: true`.
+- [ ] **CHD-06 Live TV unavailable.** Show other start failures, including 409 with code `recording`, in a
+  "Live TV unavailable" dialog with the server's message. Offer "Try again" unless a recording is running
+  on any channel.
+- [ ] **CHD-07 Leaving.** Leaving the page or switching channel sends `DELETE /api/live/:sessionId` for
+  this client's viewer only. Other devices keep watching.
+- [ ] **CHD-08 Other viewers.** While playing, if other devices watch the same channel, show "Also watched
+  on N other device(s)".
+- [ ] **CHD-09 Recording on another channel.** While a recording runs on a different channel, the play
+  button is disabled and the caption reads "Live TV is unavailable while a recording is in progress".
+- [ ] **CHD-10 Recording on this channel.** While a recording runs on this channel and live TV isn't
+  playing, show a "Recording now" card in the player area. It shows the title, a progress bar from the
+  schedule's start to end, the size recorded so far and the reconnect count ("stream reconnected N×").
+  - "Watch" opens the [recording player](#8-recording-player-page).
+  - "Stop" asks "Stop recording?" ("The recording stops now. The part recorded so far is kept in
+    Recordings."). On success, show the toast "Recording stopped".
+- [ ] **CHD-11 A recording takes over while watching.** The player gets 410 with the reason
+  `Stopped: a recording started`. Fetch the live status right away, then:
+  - **Same channel:** open that recording's player and show the toast "Recording "‹title›" started —
+    switched to the recording".
+  - **Another channel:** don't show an error. Show a notice in the player area: "Recording started — Live
+    TV stopped so ‹title› on ‹channel› can be recorded. Only one channel can be streamed at a time. Live TV
+    is available again when the recording ends." It has a "Watch recording" button. The notice disappears
+    when the recording ends, when live TV starts again, or when the user switches channel. It must not come
+    back for a later recording.
+- [ ] **CHD-12 Stream restarted for new tracks.** If the player gets 410 with the reason
+  `Audio track changed` or `Subtitles changed` (someone, maybe on another device, changed the channel's
+  tracks), load the track lists again and rejoin silently with CHD-04. Don't show an error.
+- [ ] **CHD-13 Other stream failures.** For any other playback failure, stop playing and show the
+  "Live TV unavailable" dialog with the reason. Examples: `Taken over by another device`,
+  `Stopped: no viewers`.
+
+### Audio and subtitles
+
+- [ ] **CHD-14 Audio track selector.** Show it when the channel has more than one audio track
+  (`GET /api/channels/:id/audio`). The list of tracks is known only after the channel has been played
+  once.
+  - Changing it (`PUT /api/channels/:id/audio`) applies to everyone watching and to future recordings.
+  - The server restarts the stream, and the client rejoins it with CHD-04.
+  - While this channel is being recorded, show "Audio applies to the next recording".
+- [ ] **CHD-15 Subtitle selector.** Show it when the channel has subtitle tracks
+  (`GET /api/channels/:id/subtitles`). The options are "Off" plus each track
+  (`PUT /api/channels/:id/subtitles`, `index: null` for Off). Subtitles are drawn into the live picture for
+  everyone watching. While they are on, say so in visible text, not only in a tooltip: "Subtitles are
+  shown to everyone watching this channel".
+- [ ] **CHD-16 Track names.** Derive names from the track's language code and flags:
+  - Language name in the user's language ("Finnish"). Unknown or non-language codes (`und`, `mul`, `qaa`,
+    …) become "Track N".
+  - Add flags: audio description (also code `qad`), hearing impaired, commentary, dubbed, original, clean
+    audio.
+  - Add the layout for 5.1, 7.1 or mono; leave stereo out.
+  - Join the parts with " · ". Number duplicate names: "Finnish (1)", "Finnish (2)".
+- [ ] **CHD-17 First-time question.** The first time a channel has a real choice (more than one audio
+  track, or subtitles) and no saved preference (`chosen: false`), ask once per visit in an "Audio &
+  subtitles" dialog. It has a choice list for each kind that has a choice.
+  - "Save" stores both in one request (`PUT /api/channels/:id/tracks`) and shows the toast "Audio and
+    subtitle preferences saved".
+  - "Not now" closes the dialog without saving.
+  - If live TV is playing and the choice differs from what is playing, rejoin the restarted stream.
+- [ ] **CHD-18 Busy state.** While a track change is being saved, disable both selectors and show progress.
+
+### Programme list
+
+- [ ] **CHD-19 Guide.** List the channel's coming programmes (`GET /api/epg/:channelId`) under day headings
+  ("Tuesday 3 Dec"). Each shows its time range, title and description. Mark the programme on now with
+  "Now" and a progress bar.
+- [ ] **CHD-20 Record a programme.** Each programme has a "Record" button that opens the
+  [Record dialog](#5-record-dialog) filled in for it ([SF-02](#5-record-dialog)). Record is disabled for
+  the programme on now while a recording is running.
+- [ ] **CHD-21 States.** Show "Loading guide…", the error message on failure, and "No guide data for this
+  channel." when there is none.
+
+## 5. Record dialog
+
+Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-channel-page)), the channel
+programme list ([CHD-20](#4-channel-page)), the guide programme dialog ([CH-18](#3-channels-page)) and
+Schedules → Edit ([SCH-03](#6-schedules-page)).
+
+- [ ] **SF-01 Fields.**
+  - Title: up to 200 characters. Shows the channel name as a hint, and an empty title becomes the channel
+    name on the server.
+  - Start: a date and time in local time, with a "Now" button.
+  - Duration: whole minutes from 1 to 1440, with quick choices for 30, 60, 90 and 120 minutes.
+  - The dialog also shows the channel name.
+- [ ] **SF-02 Filled in from a programme.** Title = programme title. Start = the programme's start, or now
+  if it has already started. Duration = from start to the programme's end, rounded up to whole minutes
+  (at least 1).
+- [ ] **SF-03 Edit mode.** Opened from Schedules, the dialog is titled "Edit schedule" and starts with the
+  schedule's values. Saving sends `PUT /api/schedules/:id`; a new schedule sends `POST /api/schedules`.
+  Send the start as an ISO 8601 time with a time-zone offset.
+- [ ] **SF-04 Checks before saving.** Reject an invalid start ("Enter a valid start time") and a duration
+  outside 1–1440 ("Duration must be 1–1440 minutes").
+- [ ] **SF-05 Server rejections.** Show them in the dialog and keep it open. Examples: start more than a
+  minute in the past ("Start time is in the past"), overlapping another schedule ("Overlaps with "‹title›"
+  (only one recording at a time)"), unknown channel, editing a schedule that is no longer scheduled.
+- [ ] **SF-06 Recording now while someone watches.** If the start is within 60 seconds and live TV is being
+  watched (`live.viewers > 0` from a fresh live status), ask "Start recording?" before saving. Show the
+  channel being watched and on how many devices, and explain that recording now stops live TV for those
+  viewers. "Record" saves; Cancel returns to the dialog.
+- [ ] **SF-07 Saved.** Close the dialog and show the toast "Scheduled "‹title›"" for a new schedule or
+  "Schedule saved" after an edit. The save button shows "Saving…" while busy.
+- [ ] **SF-08 Cancel.** Cancel, Escape, Back and tapping outside close the dialog without saving.
+
+## 6. Schedules page
+
+- [ ] **SCH-01 List.** Show every schedule from `GET /api/schedules` (newest start first), refreshed every
+  10 seconds.
+- [ ] **SCH-02 Item details.** Each schedule shows:
+  - title and channel
+  - start date and time ("Tue 3 Dec, 20:00"), and the end time where space allows ("– 21:00")
+  - duration ("1 h 30 min")
+  - a status badge: scheduled, recording, completed, failed or cancelled
+  - the error message, if any
+- [ ] **SCH-03 Edit.** "Edit" is offered only for schedules with status scheduled, and opens the
+  [Record dialog](#5-record-dialog) in edit mode.
+- [ ] **SCH-04 Delete.** For any status except recording, "Delete" asks "Delete schedule?", showing the
+  title, channel and time ("The schedule is removed. Any existing recordings are kept."). It sends
+  `DELETE /api/schedules/:id` and shows the toast "Schedule deleted".
+- [ ] **SCH-05 Stop.** For a recording in progress, the button is "Stop". It asks "Stop recording?" ("The
+  recording stops now. The part recorded so far is kept in Recordings."). It sends the same DELETE and
+  shows the toast "Recording stopped".
+- [ ] **SCH-06 States.** Show "Loading schedules…", the error message on failure, and "No upcoming
+  schedules. Pick a channel to record." when the list is empty.
+
+## 7. Recordings page
+
+- [ ] **REC-01 List.** Show every recording from `GET /api/recordings` (newest first), refreshed every
+  10 seconds.
+- [ ] **REC-02 Item details.** Each recording shows:
+  - title and channel
+  - start date and time
+  - duration ("in progress" while recording)
+  - size ("–" when empty)
+  - a status badge: recording, completed or failed
+  - "Stream reconnected N×" when the stream reconnected
+  - the error message, if any
+  - the file name
+- [ ] **REC-03 Play.** "Play" is offered when the status isn't failed and the size is above zero, and
+  opens the [recording player](#8-recording-player-page). This includes recordings still in progress.
+- [ ] **REC-04 Delete.** For any status except recording, "Delete" asks "Delete recording?", showing the
+  title, channel, start and size ("The video file is permanently deleted from disk. This cannot be
+  undone."). It sends `DELETE /api/recordings/:id` and shows the toast "Recording deleted". A recording in
+  progress can't be deleted: stop it from Schedules first.
+- [ ] **REC-05 States.** Show "Loading recordings…", the error message on failure, and "No recordings yet."
+  when the list is empty.
+
+## 8. Recording player page
+
+- [ ] **PLY-01 Header.** A back button to Recordings and the recording's title.
+- [ ] **PLY-02 Start playback.** Send `POST /api/recordings/:id/play` and play the returned `playlistUrl`
+  with an HLS player. Show "Preparing playback…" while waiting. Starting can take up to about 20 seconds
+  for a recording that has only just begun.
+- [ ] **PLY-03 Resume.** Save the playback position on the device about every 3 seconds, per recording.
+  - When a recording with a saved position of at least 5 seconds is opened, ask "You were watching this
+    recording." with "Play from the beginning" and "Resume from ‹m:ss›" (the default).
+  - Forget the position when playback reaches the end.
+- [ ] **PLY-04 Start position.** Playback starts exactly at the requested position: the beginning, or the
+  resume point. A recording in progress has a growing playlist that many players treat as live; it must
+  not jump to the newest part.
+- [ ] **PLY-05 Watching while recording.** While the recording's status is recording, show "Still
+  recording — playback follows the live file." Playback keeps following new material as it is recorded.
+- [ ] **PLY-06 Recording finishes while watching.** Playback continues without interruption to the end of
+  what was recorded, because the server closes the playlist. The "Still recording" note disappears when
+  the details refresh (PLY-08).
+- [ ] **PLY-07 Interrupted stream.** If the stream answers 410, the server replaced the playback session.
+  Request playback again from the current position, up to 3 times in a row. The count starts again once a
+  session has played 10 seconds past where it started. After 3 failed restarts, or for other errors, show
+  a "Playback error" dialog with the reason and "Try again", and a play button to retry from the same
+  position.
+- [ ] **PLY-08 Details.** Below the player, show the title, a status badge, the channel, the start time,
+  the size, reconnects ("Stream reconnected N×") and the file name. Refresh them every 15 seconds.
+
+---
+
+## Server rules for clients
+
+The server behaviour a client depends on. The routes are in `server/src/routes/`.
+
+### General
+
+- Every API response is JSON. Errors are `{ "error": "message", "details"?: {...} }` with a suitable HTTP
+  status. Show `error` to the user when an action fails.
+- Send `X-Client-Id: <uuid>` on every request ([APP-02](#1-app-wide)).
+- The provider allows **one connection**. A recording always has priority over live TV, there is at most
+  one live channel at a time, and any number of devices can watch that one channel.
+
+### Live TV
+
+- `POST /api/live/:channelId` with body `{ takeover?: boolean, replaces?: uuid }` returns
+  `{ sessionId, playlistUrl }`. `sessionId` is this client's viewer id.
+- **Keep-alive:** the playlist URL carries `?viewer=<sessionId>`. Every playlist reload keeps the viewer
+  alive, which normal HLS playback does on its own. A viewer that sends nothing for **45 seconds** is
+  dropped, and the stream stops when no viewers are left. Always request the exact URL returned.
+- `DELETE /api/live/:sessionId` removes this viewer.
+- 409 errors carry `details.code`:
+  - `live_busy`: another device is watching another channel. `details` has `channelName` and `viewers`.
+    Ask before retrying with `takeover: true`.
+  - `recording`: a recording is running, so live TV is unavailable.
+- `GET /api/live/status` returns:
+  - `recordingActive`, `recordingChannelId`, `recordingId`
+  - `recording`: `{ recordingId, channelId, channelName, scheduleId, title, startTime, endTime }` or null
+  - `liveChannelId`
+  - `live`: `{ channelId, channelName, viewers, others, watching, audioIndex, subtitleIndex }` or null.
+    `others` and `watching` are worked out from the `X-Client-Id` of the request.
+
+### Stream stop reasons
+
+When the server stops an HLS stream, requests for it return **410** with `{ "error": "<reason>" }`. To find
+out why playback stopped, fetch the playlist URL again and read the reason.
+
+| Reason | Stream | What the client does |
+| --- | --- | --- |
+| `Stopped: a recording started` | live | [CHD-11](#4-channel-page) |
+| `Audio track changed`, `Subtitles changed` | live | Rejoin silently ([CHD-12](#4-channel-page)) |
+| `Taken over by another device`, `Switched to another channel`, `Stopped: no viewers`, `Stopped by viewer` | live | Show the reason ([CHD-13](#4-channel-page)) |
+| `Recording finished` (only when nothing was playable yet), `Restarting playback`, `Stopped: too many simultaneous playbacks`, `Stopped: idle`, `Recording deleted` | recording | Restart from the same position ([PLY-07](#8-recording-player-page)) |
+
+### Recordings and playback
+
+- `POST /api/recordings/:id/play` returns `{ sessionId, playlistUrl, inProgress }`.
+  - A finished recording usually gets a ready-made playlist.
+  - A recording in progress gets a growing playlist that follows the file.
+  - If the recording has only just started, the server waits up to 20 seconds for the first data.
+  - It answers 409 for failed or empty recordings.
+- When a recording finishes, its growing playlist is closed rather than stopped, so players play on to the
+  end.
+- `DELETE /api/recordings/:id` answers 409 while the recording is in progress.
+
+### Schedules
+
+- `POST /api/schedules` and `PUT /api/schedules/:id` take
+  `{ channelId, title?, startTime (ISO 8601 with offset), durationMinutes (1–1440) }`. They are rejected
+  when:
+  - the start is more than 60 seconds in the past (400)
+  - the channel is unknown (400)
+  - the schedule overlaps another scheduled or recording schedule (409, `details.conflict`)
+  - editing a schedule whose status isn't scheduled (409)
+- `DELETE /api/schedules/:id` deletes a schedule, or stops it if it is recording. Existing recordings are
+  kept.
+
+### Refresh intervals used by the reference client
+
+| Data | Interval |
+| --- | --- |
+| Live status | 5 s |
+| Schedules, Recordings lists | 10 s |
+| Recording details on the player page | 15 s |
+| Guide data per channel (Channels page) | when it becomes visible, then every 15 min |
+| Programme on now (search) | when it becomes visible, then when that programme ends |
+| Guide time and progress bars | 1 min |

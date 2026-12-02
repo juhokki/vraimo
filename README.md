@@ -1,6 +1,6 @@
 # Vraimo
 
-Schedule recordings from an Xtream Codes IPTV source. Recordings are saved as MPEG-TS (`.ts`) files, organised for a Plex "Other Videos" library.
+IPTV player that runs on a Node.js server and serves multiple clients. The goal of the project is to be able to play IPTV streams on different devices and provide a reliable way to record streams. 
 
 ## Requirements
 
@@ -24,7 +24,14 @@ npm start        # serves frontend and API on the configured port
 
 Config is read from `config.json` in the project root, or from the path in the `CONFIG_PATH` environment variable. Relative paths in config are resolved against the config file's folder.
 
-## Android app
+## Clients
+
+- Web
+- Android
+
+[docs/client-spec.md](docs/client-spec.md) lists what every client must do, page by page, as a checklist for building and verifying clients. The web client in [web/](web/) is the reference implementation.
+
+### Android client
 
 A native app for phones, tablets and Android TV / Google TV (Android 14+) is in [android/](android/). It covers everything the web interface does, and has a separate remote-friendly UI on TV.
 
@@ -38,7 +45,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 Or open the `android` folder in Android Studio. On first launch, enter the server address, e.g. `http://192.168.1.10:8080`. You can change it later under Settings.
 
-### Testing on the emulator
+#### Testing on the emulator
 
 With the server running (`npm run dev`):
 
