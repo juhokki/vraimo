@@ -480,10 +480,32 @@ select:focus,
   flex: 1;
 }
 
-.head-action,
 .btn-icon-text {
   flex: none;
   gap: 8px;
+}
+
+/* Icon-only header buttons (channel page: Audio & subtitles, Record) */
+.head-icon-btn {
+  flex: none;
+  min-width: var(--tap);
+  padding: 0;
+  justify-content: center;
+}
+
+.head-icon-btn svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.head-icon-btn .head-rec-dot {
+  fill: var(--danger);
+  stroke: none;
 }
 
 .rec-dot.static {
@@ -775,10 +797,44 @@ select:focus,
   text-transform: capitalize;
 }
 
+/* A whole programme is one button that opens its details */
 .epg-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.epg-item:hover {
+  background: var(--surface-2);
+}
+
+.epg-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.epg-item-chevron {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.6;
+}
+
+.programme-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .epg-now {
@@ -1811,62 +1867,7 @@ select:focus,
   margin-right: auto;
 }
 
-.track-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px 2px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.track-select svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.track-select select {
-  width: auto;
-  min-height: 32px;
-  padding: 2px 8px;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.track-select select:focus {
-  outline: none;
-}
-
-.track-select:focus-within {
-  border-color: var(--primary);
-}
-
-.track-select option {
-  background: var(--surface);
-  color: var(--text);
-}
-
-.spinner.small-spinner {
-  width: 14px;
-  height: 14px;
-  border-width: 2px;
-  margin-right: 6px;
-}
-
-/* First-time audio & subtitle preference dialog */
+/* Audio & subtitles dialog (settings button, and the first-time question) */
 .track-prefs {
   max-height: calc(100dvh - 48px);
   overflow-y: auto;

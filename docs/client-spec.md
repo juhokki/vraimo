@@ -23,10 +23,11 @@ client disagree, raise it and fix one of them.
 3. [Channels page](#3-channels-page)
 4. [Channel page](#4-channel-page)
 5. [Record dialog](#5-record-dialog)
-6. [Schedules page](#6-schedules-page)
-7. [Recordings page](#7-recordings-page)
-8. [Recording player page](#8-recording-player-page)
-9. [Server rules for clients](#server-rules-for-clients)
+6. [Programme dialog](#6-programme-dialog)
+7. [Schedules page](#7-schedules-page)
+8. [Recordings page](#8-recordings-page)
+9. [Recording player page](#9-recording-player-page)
+10. [Server rules for clients](#server-rules-for-clients)
 
 ---
 
@@ -42,7 +43,7 @@ client disagree, raise it and fix one of them.
   live TV.
 - [ ] **APP-04 Recording banner.** While a recording is running, every page shows a banner:
   "Recording ‹title› · ‹channel›". The channel name is left out when it equals the title. The banner has a
-  "Watch recording" button that opens the [recording player](#8-recording-player-page). Hide the banner on
+  "Watch recording" button that opens the [recording player](#9-recording-player-page). Hide the banner on
   that recording's own player page.
 - [ ] **APP-05 Live banner.** When live TV is being watched on another device (`live.others > 0`) and this
   client is not playing that channel, every page shows "‹channel› is being watched on another device" with
@@ -129,11 +130,8 @@ Categories and a programme guide for the channels in the selected category.
   time.
 - [ ] **CH-17 Opening a channel.** Choosing a channel name, or the programme on now, opens the
   [channel page](#4-channel-page) and starts live playback.
-- [ ] **CH-18 Programme dialog.** Choosing a later programme opens a dialog with the channel logo and name,
-  the programme title, the full date and time ("Tuesday 3 Dec · 20:00 – 21:00"), and the description. It
-  has two buttons: "Open channel" (opens the channel and starts playback) and "Record" (opens the
-  [Record dialog](#5-record-dialog) filled in for this programme, see [SF-02](#5-record-dialog)). Close,
-  Escape, Back and tapping outside all close the dialog.
+- [ ] **CH-18 Later programmes.** Choosing a programme that hasn't started opens the
+  [programme dialog](#6-programme-dialog), including its "Open channel" button ([PD-04](#6-programme-dialog)).
 
 ## 4. Channel page
 
@@ -141,7 +139,8 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 
 ### Header
 
-- [ ] **CHD-01 Header.** The header has a back button, the channel logo and name, and a "Record" button.
+- [ ] **CHD-01 Header.** The header has a back button, the channel logo and name, an "Audio & subtitles"
+  settings button ([CHD-14](#4-channel-page)) and a "Record" button.
   - Back returns to the Channels page. If the channel was opened from the guide, the same category and
     section are selected again ([CH-08](#3-channels-page)). From search or the live banner, the page opens
     with its default selection.
@@ -179,7 +178,7 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 - [ ] **CHD-10 Recording on this channel.** While a recording runs on this channel and live TV isn't
   playing, show a "Recording now" card in the player area. It shows the title, a progress bar from the
   schedule's start to end, the size recorded so far and the reconnect count ("stream reconnected N×").
-  - "Watch" opens the [recording player](#8-recording-player-page).
+  - "Watch" opens the [recording player](#9-recording-player-page).
   - "Stop" asks "Stop recording?" ("The recording stops now. The part recorded so far is kept in
     Recordings."). On success, show the toast "Recording stopped".
 - [ ] **CHD-11 A recording takes over while watching.** The player gets 410 with the reason
@@ -200,17 +199,24 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 
 ### Audio and subtitles
 
-- [ ] **CHD-14 Audio track selector.** Show it when the channel has more than one audio track
-  (`GET /api/channels/:id/audio`). The list of tracks is known only after the channel has been played
-  once.
-  - Changing it (`PUT /api/channels/:id/audio`) applies to everyone watching and to future recordings.
-  - The server restarts the stream, and the client rejoins it with CHD-04.
-  - While this channel is being recorded, show "Audio applies to the next recording".
-- [ ] **CHD-15 Subtitle selector.** Show it when the channel has subtitle tracks
-  (`GET /api/channels/:id/subtitles`). The options are "Off" plus each track
-  (`PUT /api/channels/:id/subtitles`, `index: null` for Off). Subtitles are drawn into the live picture for
-  everyone watching. While they are on, say so in visible text, not only in a tooltip: "Subtitles are
-  shown to everyone watching this channel".
+Audio and subtitles are chosen in a settings dialog, not with controls next to the video. Below the video
+there is only the "Also watched" note ([CHD-08](#4-channel-page)).
+
+- [ ] **CHD-14 Settings button.** A settings button in the header ("Audio & subtitles") opens the settings
+  dialog. Show it only when the channel has a choice: more than one audio track
+  (`GET /api/channels/:id/audio`) or any subtitle tracks (`GET /api/channels/:id/subtitles`). Tracks are
+  known only after the channel has been played once.
+- [ ] **CHD-15 Settings dialog.** The "Audio & subtitles" dialog starts with the current choices. It has:
+  - **Audio** (when there is more than one track): one choice per track. Explain that the audio is used for
+    everyone watching and for recordings of this channel. While this channel is being recorded, add
+    "Audio applies to the next recording".
+  - **Subtitles** (when there are any): "Off" plus one choice per track. Explain that subtitles are drawn
+    into the live picture for everyone watching this channel.
+  - "Save" stores both in one request (`PUT /api/channels/:id/tracks`), closes the dialog and shows the
+    toast "Audio and subtitle preferences saved". The server restarts a live stream whose tracks changed;
+    if this client is playing and its choice differs from what is playing, rejoin with CHD-04.
+  - "Cancel", Escape, Back and tapping outside close the dialog without saving. A failed save shows the
+    error in the dialog and keeps it open.
 - [ ] **CHD-16 Track names.** Derive names from the track's language code and flags:
   - Language name in the user's language ("Finnish"). Unknown or non-language codes (`und`, `mul`, `qaa`,
     …) become "Track N".
@@ -219,30 +225,30 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
   - Add the layout for 5.1, 7.1 or mono; leave stereo out.
   - Join the parts with " · ". Number duplicate names: "Finnish (1)", "Finnish (2)".
 - [ ] **CHD-17 First-time question.** The first time a channel has a real choice (more than one audio
-  track, or subtitles) and no saved preference (`chosen: false`), ask once per visit in an "Audio &
-  subtitles" dialog. It has a choice list for each kind that has a choice.
-  - "Save" stores both in one request (`PUT /api/channels/:id/tracks`) and shows the toast "Audio and
-    subtitle preferences saved".
-  - "Not now" closes the dialog without saving.
-  - If live TV is playing and the choice differs from what is playing, rejoin the restarted stream.
-- [ ] **CHD-18 Busy state.** While a track change is being saved, disable both selectors and show progress.
+  track, or subtitles) and no saved preference (`chosen: false`), open the same dialog by itself, once per
+  visit. It asks only about the kinds without a saved preference, says that the choice is saved for this
+  channel on all devices and can be changed later with the settings button, and has "Not now" instead of
+  "Cancel". Saving works as in CHD-15.
+- [ ] **CHD-18 Busy state.** While saving, the save button shows "Saving…" and the dialog's buttons and
+  choices can't be used.
 
 ### Programme list
 
 - [ ] **CHD-19 Guide.** List the channel's coming programmes (`GET /api/epg/:channelId`) under day headings
-  ("Tuesday 3 Dec"). Each shows its time range, title and description. Mark the programme on now with
-  "Now" and a progress bar.
-- [ ] **CHD-20 Record a programme.** Each programme has a "Record" button that opens the
-  [Record dialog](#5-record-dialog) filled in for it ([SF-02](#5-record-dialog)). Record is disabled for
-  the programme on now while a recording is running.
+  ("Tuesday 3 Dec"). Each shows its time range, title and description, cut to two lines. Mark the
+  programme on now with "Now" and a progress bar. The list has no buttons of its own: each programme is
+  selectable as a whole.
+- [ ] **CHD-20 Programme details.** Choosing any programme, including the one on now, opens the
+  [programme dialog](#6-programme-dialog) without "Open channel", since the channel is already open.
+  Recording a programme goes through that dialog's "Record" button.
 - [ ] **CHD-21 States.** Show "Loading guide…", the error message on failure, and "No guide data for this
   channel." when there is none.
 
 ## 5. Record dialog
 
-Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-channel-page)), the channel
-programme list ([CHD-20](#4-channel-page)), the guide programme dialog ([CH-18](#3-channels-page)) and
-Schedules → Edit ([SCH-03](#6-schedules-page)).
+Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-channel-page)), the
+[programme dialog](#6-programme-dialog) ([PD-03](#6-programme-dialog)) and Schedules → Edit
+([SCH-03](#7-schedules-page)).
 
 - [ ] **SF-01 Fields.**
   - Title: up to 200 characters. Shows the channel name as a hint, and an empty title becomes the channel
@@ -269,7 +275,23 @@ Schedules → Edit ([SCH-03](#6-schedules-page)).
   "Schedule saved" after an edit. The save button shows "Saving…" while busy.
 - [ ] **SF-08 Cancel.** Cancel, Escape, Back and tapping outside close the dialog without saving.
 
-## 6. Schedules page
+## 6. Programme dialog
+
+Details of one programme, and the way to record it. Opened from the guide on the Channels page
+([CH-18](#3-channels-page)) and from the programme list on the channel page ([CHD-20](#4-channel-page)).
+
+- [ ] **PD-01 Content.** The channel logo and name, the programme title, the full date and time ("Tuesday
+  3 Dec · 20:00 – 21:00") and the description, if there is one, in full.
+- [ ] **PD-02 Programme on now.** For a programme that has started, also show a "Now" marker and a progress
+  bar.
+- [ ] **PD-03 Record.** "Record" closes this dialog and opens the [Record dialog](#5-record-dialog) filled
+  in for the programme ([SF-02](#5-record-dialog)). It is disabled for a programme on now while a recording
+  is running, with "A recording is in progress" as the explanation.
+- [ ] **PD-04 Open channel.** From the Channels page guide only: "Open channel" opens the
+  [channel page](#4-channel-page) and starts live playback. It is not shown on the channel page.
+- [ ] **PD-05 Closing.** A close button, Escape, Back and tapping outside close the dialog.
+
+## 7. Schedules page
 
 - [ ] **SCH-01 List.** Show every schedule from `GET /api/schedules` (newest start first), refreshed every
   10 seconds.
@@ -290,7 +312,7 @@ Schedules → Edit ([SCH-03](#6-schedules-page)).
 - [ ] **SCH-06 States.** Show "Loading schedules…", the error message on failure, and "No upcoming
   schedules. Pick a channel to record." when the list is empty.
 
-## 7. Recordings page
+## 8. Recordings page
 
 - [ ] **REC-01 List.** Show every recording from `GET /api/recordings` (newest first), refreshed every
   10 seconds.
@@ -304,7 +326,7 @@ Schedules → Edit ([SCH-03](#6-schedules-page)).
   - the error message, if any
   - the file name
 - [ ] **REC-03 Play.** "Play" is offered when the status isn't failed and the size is above zero, and
-  opens the [recording player](#8-recording-player-page). This includes recordings still in progress.
+  opens the [recording player](#9-recording-player-page). This includes recordings still in progress.
 - [ ] **REC-04 Delete.** For any status except recording, "Delete" asks "Delete recording?", showing the
   title, channel, start and size ("The video file is permanently deleted from disk. This cannot be
   undone."). It sends `DELETE /api/recordings/:id` and shows the toast "Recording deleted". A recording in
@@ -312,7 +334,7 @@ Schedules → Edit ([SCH-03](#6-schedules-page)).
 - [ ] **REC-05 States.** Show "Loading recordings…", the error message on failure, and "No recordings yet."
   when the list is empty.
 
-## 8. Recording player page
+## 9. Recording player page
 
 - [ ] **PLY-01 Header.** A back button to Recordings and the recording's title.
 - [ ] **PLY-02 Start playback.** Send `POST /api/recordings/:id/play` and play the returned `playlistUrl`
@@ -381,7 +403,7 @@ out why playback stopped, fetch the playlist URL again and read the reason.
 | `Stopped: a recording started` | live | [CHD-11](#4-channel-page) |
 | `Audio track changed`, `Subtitles changed` | live | Rejoin silently ([CHD-12](#4-channel-page)) |
 | `Taken over by another device`, `Switched to another channel`, `Stopped: no viewers`, `Stopped by viewer` | live | Show the reason ([CHD-13](#4-channel-page)) |
-| `Recording finished` (only when nothing was playable yet), `Restarting playback`, `Stopped: too many simultaneous playbacks`, `Stopped: idle`, `Recording deleted` | recording | Restart from the same position ([PLY-07](#8-recording-player-page)) |
+| `Recording finished` (only when nothing was playable yet), `Restarting playback`, `Stopped: too many simultaneous playbacks`, `Stopped: idle`, `Recording deleted` | recording | Restart from the same position ([PLY-07](#9-recording-player-page)) |
 
 ### Recordings and playback
 

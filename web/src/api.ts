@@ -72,15 +72,10 @@ export const api = {
   },
   channel: (id: number) => request<Channel>(`/api/channels/${id}`),
   channelAudio: (id: number) => request<ChannelAudio>(`/api/channels/${id}/audio`),
-  setChannelAudio: (id: number, index: number) =>
-    request<void>(`/api/channels/${id}/audio`, { method: "PUT", body: JSON.stringify({ index }) }),
   /** Saves audio and/or subtitle preferences at once (one stream restart). Omit a key to leave it unchanged. */
   setChannelTracks: (id: number, tracks: { audio?: number; subtitles?: number | null }) =>
     request<void>(`/api/channels/${id}/tracks`, { method: "PUT", body: JSON.stringify(tracks) }),
   channelSubtitles: (id: number) => request<ChannelSubtitles>(`/api/channels/${id}/subtitles`),
-  /** index null turns subtitles off. */
-  setChannelSubtitles: (id: number, index: number | null) =>
-    request<void>(`/api/channels/${id}/subtitles`, { method: "PUT", body: JSON.stringify({ index }) }),
   schedules: () => request<Schedule[]>("/api/schedules"),
   createSchedule: (input: ScheduleInput) =>
     request<Schedule>("/api/schedules", { method: "POST", body: JSON.stringify(input) }),

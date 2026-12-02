@@ -11,12 +11,11 @@ const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "num
 
 interface Props {
   programmes: EpgProgramme[];
-  onRecord: (p: EpgProgramme) => void;
-  /** A recording is running: programmes on air now can't be recorded (future ones still can). */
-  recordingActive?: boolean;
+  /** A programme was chosen: the page shows its details (and the way to record it). */
+  onSelect: (p: EpgProgramme) => void;
 }
 
-export default function EpgList({ programmes, onRecord, recordingActive = false }: Props) {
+export default function EpgList({ programmes, onSelect }: Props) {
   const nowIso = new Date().toISOString();
   let lastDay = "";
   return (
@@ -29,32 +28,24 @@ export default function EpgList({ programmes, onRecord, recordingActive = false 
         return (
           <li key={`${p.start}-${p.title}`}>
             {showDay && <h3 className="epg-day">{day}</h3>}
-            <div className={`epg-item card ${isNow ? "epg-now" : ""}`}>
-              <div className="epg-main">
-                <div className="epg-time">
+            <button type="button" className={`epg-item card ${isNow ? "epg-now" : ""}`} onClick={() => onSelect(p)}>
+              <span className="epg-main">
+                <span className="epg-time">
                   {formatTime(p.start)} – {formatTime(p.end)}
                   {isNow && <span className="badge badge-recording">Now</span>}
-                </div>
+                </span>
                 <strong className="epg-title">{p.title}</strong>
-                {p.description && <p className="epg-desc muted small">{p.description}</p>}
+                {p.description && <span className="epg-desc muted small">{p.description}</span>}
                 {isNow && (
-                  <div className="progress" aria-hidden="true">
-                    <div style={{ width: `${progressPercent(p.start, p.end)}%` }} />
-                  </div>
+                  <span className="progress" aria-hidden="true">
+                    <span style={{ width: `${progressPercent(p.start, p.end)}%` }} />
+                  </span>
                 )}
-              </div>
-              <button
-                type="button"
-                className="btn btn-icon-text"
-                onClick={() => onRecord(p)}
-                disabled={isNow && recordingActive}
-                title={isNow && recordingActive ? "A recording is in progress" : undefined}
-                aria-label={`Record ${p.title}`}
-              >
-                <span className="rec-dot static" aria-hidden="true" />
-                Record
-              </button>
-            </div>
+              </span>
+              <svg className="epg-item-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
           </li>
         );
       })}

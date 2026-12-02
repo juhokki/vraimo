@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Link, useNavigate } from "react-router";
 import { formatTime, progressPercent } from "../format";
 import type { Channel, EpgProgramme, ScheduleDefaults } from "../types";
-import { useLiveStatus } from "../liveStatus";
 import { useChannelEpg } from "../useChannelEpg";
 import ChannelLogo from "./ChannelLogo";
 import { programmeDefaults } from "./EpgList";
+import ProgrammeDialog from "./ProgrammeDialog";
 import ScheduleForm from "./ScheduleForm";
 
 const PAGE_SIZE = 100;
@@ -225,7 +225,7 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
       {selected && (
         <ProgrammeDialog
           {...selected}
-          from={from}
+          openChannelFrom={from}
           onClose={() => setSelected(null)}
           onRecord={() => {
             setRecord({ channel: selected.channel, defaults: programmeDefaults(selected.programme) });
@@ -243,71 +243,5 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
         />
       )}
     </>
-  );
-}
-
-const longDay = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "short" });
-
-function ProgrammeDialog({
-  channel,
-  programme: p,
-  from,
-  onClose,
-  onRecord,
-}: Selected & { from: string; onClose: () => void; onRecord: () => void }) {
-  const { status } = useLiveStatus();
-  const nowIso = new Date().toISOString();
-  const recordBlocked = !!status?.recordingActive && p.start <= nowIso && p.end > nowIso;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    document.body.classList.add("no-scroll");
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.classList.remove("no-scroll");
-    };
-  }, [onClose]);
-
-  return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="programme-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="programme-head">
-          <ChannelLogo src={channel.logo} />
-          <span className="muted small truncate">{channel.name}</span>
-          <button type="button" className="btn btn-ghost dialog-close" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <h2 id="programme-title">{p.title}</h2>
-        <div className="dialog-body">
-          <span className="muted small">
-            {longDay.format(new Date(p.start))} · {formatTime(p.start)} – {formatTime(p.end)}
-          </span>
-          {p.description && <p className="programme-desc">{p.description}</p>}
-        </div>
-        <div className="dialog-actions">
-          <Link to={`/channels/${channel.id}`} state={{ from, autoplay: true }} className="btn">
-            Open channel
-          </Link>
-          <button
-            type="button"
-            className="btn btn-primary btn-icon-text"
-            onClick={onRecord}
-            disabled={recordBlocked}
-            title={recordBlocked ? "A recording is in progress" : undefined}
-            autoFocus
-          >
-            <span className="rec-dot static" aria-hidden="true" />
-            Record
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
