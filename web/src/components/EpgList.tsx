@@ -12,9 +12,11 @@ const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "num
 interface Props {
   programmes: EpgProgramme[];
   onRecord: (p: EpgProgramme) => void;
+  /** A recording is running: programmes on air now can't be recorded (future ones still can). */
+  recordingActive?: boolean;
 }
 
-export default function EpgList({ programmes, onRecord }: Props) {
+export default function EpgList({ programmes, onRecord, recordingActive = false }: Props) {
   const nowIso = new Date().toISOString();
   let lastDay = "";
   return (
@@ -45,6 +47,8 @@ export default function EpgList({ programmes, onRecord }: Props) {
                 type="button"
                 className="btn btn-icon-text"
                 onClick={() => onRecord(p)}
+                disabled={isNow && recordingActive}
+                title={isNow && recordingActive ? "A recording is in progress" : undefined}
                 aria-label={`Record ${p.title}`}
               >
                 <span className="rec-dot static" aria-hidden="true" />

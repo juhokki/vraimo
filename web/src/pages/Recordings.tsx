@@ -4,6 +4,7 @@ import { api } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog";
 import StatusBadge from "../components/StatusBadge";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
+import { useToast } from "../toast";
 import type { Recording } from "../types";
 import { useApi } from "../useApi";
 
@@ -18,6 +19,7 @@ const playable = (r: Recording) => r.status !== "failed" && r.sizeBytes > 0;
 export default function Recordings() {
   const { data, error, loading, reload } = useApi(() => api.recordings(), [], 10_000);
   const [deleting, setDeleting] = useState<Recording | null>(null);
+  const toast = useToast();
 
   const actions = (r: Recording) => (
     <div className="actions">
@@ -38,7 +40,12 @@ export default function Recordings() {
     <section>
       <h1 className="page-title">Recordings</h1>
       {error && <p className="error">{error}</p>}
-      {loading && !data && <p className="muted center">Loading…</p>}
+      {loading && !data && (
+        <div className="loading-state" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>Loading recordings…</span>
+        </div>
+      )}
       {data?.length === 0 && <p className="muted center">No recordings yet.</p>}
 
       {data && data.length > 0 && (
@@ -111,6 +118,7 @@ export default function Recordings() {
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await api.deleteRecording(deleting.id);
+            toast("Recording deleted");
             setDeleting(null);
             await reload();
           }}

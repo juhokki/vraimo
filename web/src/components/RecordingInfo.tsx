@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
 import { formatBytes, formatTime, progressPercent } from "../format";
+import { useToast } from "../toast";
 import type { LiveStatus } from "../types";
 import { useApi } from "../useApi";
 import ConfirmDialog from "./ConfirmDialog";
@@ -14,6 +15,7 @@ interface Props {
 export default function RecordingInfo({ recording: rec, onStopped }: Props) {
   const details = useApi(() => api.recording(rec.recordingId), [rec.recordingId], 10_000);
   const [confirmStop, setConfirmStop] = useState(false);
+  const toast = useToast();
   const r = details.data;
 
   return (
@@ -53,6 +55,7 @@ export default function RecordingInfo({ recording: rec, onStopped }: Props) {
           onClose={() => setConfirmStop(false)}
           onConfirm={async () => {
             await api.deleteSchedule(rec.scheduleId);
+            toast("Recording stopped");
             setConfirmStop(false);
             onStopped();
           }}

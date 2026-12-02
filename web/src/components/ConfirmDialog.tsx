@@ -6,9 +6,11 @@ interface Props {
   confirmLabel: string;
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  /** Style of the confirm button: destructive (default) or a regular primary action. */
+  tone?: "danger" | "primary";
 }
 
-export default function ConfirmDialog({ title, children, confirmLabel, onConfirm, onClose }: Props) {
+export default function ConfirmDialog({ title, children, confirmLabel, onConfirm, onClose, tone = "danger" }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,7 +55,8 @@ export default function ConfirmDialog({ title, children, confirmLabel, onConfirm
           <button type="button" className="btn" onClick={onClose} disabled={busy} autoFocus>
             Cancel
           </button>
-          <button type="button" className="btn btn-danger-solid" onClick={confirm} disabled={busy}>
+          <button type="button" className={`btn ${tone === "primary" ? "btn-primary" : "btn-danger-solid"}`}
+            onClick={confirm} disabled={busy}>
             {busy ? "Working…" : confirmLabel}
           </button>
         </div>

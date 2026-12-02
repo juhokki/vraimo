@@ -4,6 +4,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ScheduleForm from "../components/ScheduleForm";
 import StatusBadge from "../components/StatusBadge";
 import { formatDateTime, formatDuration, formatTime } from "../format";
+import { useToast } from "../toast";
 import type { Schedule } from "../types";
 import { useApi } from "../useApi";
 
@@ -11,6 +12,7 @@ export default function Schedules() {
   const { data, error, loading, reload } = useApi(() => api.schedules(), [], 10_000);
   const [editing, setEditing] = useState<Schedule | null>(null);
   const [removing, setRemoving] = useState<Schedule | null>(null);
+  const toast = useToast();
 
   const actions = (s: Schedule) => (
     <div className="actions">
@@ -29,7 +31,12 @@ export default function Schedules() {
     <section>
       <h1 className="page-title">Schedules</h1>
       {error && <p className="error">{error}</p>}
-      {loading && !data && <p className="muted center">Loading…</p>}
+      {loading && !data && (
+        <div className="loading-state" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>Loading schedules…</span>
+        </div>
+      )}
       {data?.length === 0 && <p className="muted center">No upcoming schedules. Pick a channel to record.</p>}
 
       {data && data.length > 0 && (
@@ -103,6 +110,7 @@ export default function Schedules() {
           onClose={() => setRemoving(null)}
           onConfirm={async () => {
             await api.deleteSchedule(removing.id);
+            toast(removing.status === "recording" ? "Recording stopped" : "Schedule deleted");
             setRemoving(null);
             await reload();
           }}

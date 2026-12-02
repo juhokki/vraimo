@@ -1,9 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { toLocalInput } from "../format";
-import type { Schedule, ScheduleDefaults } from "../types";
+import { useToast } from "../toast";
+import type { LiveInfo, Schedule, ScheduleDefaults, ScheduleInput } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 
 const DURATION_PRESETS = [30, 60, 90, 120];
+// A schedule starting within this window starts right away and takes the stream from live viewers.
+const STARTS_NOW_MS = 60_000;
 
 interface Props {
   channel: { id: number; name: string };
@@ -21,9 +25,14 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
   const [duration, setDuration] = useState(String(schedule?.durationMinutes ?? defaults?.durationMinutes ?? 60));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<{ input: ScheduleInput; live: LiveInfo } | null>(null);
+  const toast = useToast();
+  const confirming = useRef(false);
+  confirming.current = pending !== null;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape while the warning is open only closes the warning.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !confirming.current && onClose();
     document.addEventListener("keydown", onKey);
     document.body.classList.add("no-scroll");
     return () => {
@@ -40,11 +49,23 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
     if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) {
       return setError("Duration must be 1–1440 minutes");
     }
+    const input = { channelId: channel.id, title: title.trim(), startTime: startDate.toISOString(), durationMinutes };
+    setError(null);
+    if (startDate.getTime() <= Date.now() + STARTS_NOW_MS) {
+      // Starting now needs the single provider connection: warn if someone is watching live TV.
+      const live = (await api.liveStatus().catch(() => null))?.live;
+      if (live && live.viewers > 0) return setPending({ input, live });
+    }
+    await save(input);
+  }
+
+  async function save(input: ScheduleInput) {
     setSaving(true);
     setError(null);
     try {
-      const input = { channelId: channel.id, title: title.trim(), startTime: startDate.toISOString(), durationMinutes };
-      onSaved(schedule ? await api.updateSchedule(schedule.id, input) : await api.createSchedule(input));
+      const saved = schedule ? await api.updateSchedule(schedule.id, input) : await api.createSchedule(input);
+      toast(schedule ? "Schedule saved" : `Scheduled "${saved.title}"`);
+      onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -122,6 +143,33 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
           )}
         </div>
       </form>
+
+      {pending && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ConfirmDialog
+            title="Start recording?"
+            confirmLabel="Record"
+            tone="primary"
+            onClose={() => setPending(null)}
+            onConfirm={async () => {
+              const { input } = pending;
+              setPending(null);
+              await save(input);
+            }}
+          >
+            <div className="dialog-summary">
+              <strong>{pending.live.channelName}</strong>
+              <span className="muted small">
+                Being watched on {pending.live.viewers} {pending.live.viewers === 1 ? "device" : "devices"}
+              </span>
+            </div>
+            <p className="muted">
+              Only one channel can be streamed at a time. Recording {channel.name} now stops live TV for{" "}
+              {pending.live.viewers === 1 ? "that viewer" : "those viewers"}.
+            </p>
+          </ConfirmDialog>
+        </div>
+      )}
     </div>
   );
 }

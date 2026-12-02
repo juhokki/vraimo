@@ -9,7 +9,9 @@ import { formatBytes, formatClock, formatDateTime } from "../format";
 import type { PlaybackSession } from "../types";
 import { useApi } from "../useApi";
 
+// Automatic restarts in a row; the count resets once a session has played this far past its start.
 const MAX_AUTO_RESTARTS = 3;
+const RESTART_RESET_SECONDS = 10;
 const SAVE_INTERVAL_MS = 3000;
 const MIN_RESUME_SECONDS = 5;
 
@@ -82,6 +84,8 @@ export default function RecordingPlayer() {
             startPosition={startPosition}
             onTimeUpdate={(t) => {
               position.current = t;
+              // This session is really playing: later interruptions get their own automatic restarts.
+              if (t - startPosition >= RESTART_RESET_SECONDS) restarts.current = 0;
               if (Date.now() - lastSaved.current > SAVE_INTERVAL_MS) {
                 lastSaved.current = Date.now();
                 savePosition(recordingId, t);
@@ -127,7 +131,12 @@ export default function RecordingPlayer() {
             </button>
           </div>
         ) : (
-          <p className="muted center">Preparing playback…</p>
+          <div className="player player-preview">
+            <div className="loading-state" role="status">
+              <span className="spinner" aria-hidden="true" />
+              <span>Preparing playback…</span>
+            </div>
+          </div>
         )}
       </div>
 
@@ -150,7 +159,9 @@ export default function RecordingPlayer() {
           <p>
             {formatDateTime(r.startedAt)} · {formatBytes(r.sizeBytes)}
           </p>
-          {session?.inProgress && <p className="warn small">Still recording — playback follows the live file.</p>}
+          {session && r.status === "recording" && (
+            <p className="warn small">Still recording — playback follows the live file.</p>
+          )}
           {r.retryCount > 0 && <p className="warn small">Stream reconnected {r.retryCount}×</p>}
           <p className="muted small truncate" title={r.filePath}>
             {r.fileName}

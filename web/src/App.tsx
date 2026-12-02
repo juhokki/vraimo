@@ -1,8 +1,12 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router";
+import ChannelSearch from "./components/ChannelSearch";
+import StatusBanner from "./components/StatusBanner";
+import { LiveStatusProvider } from "./liveStatus";
 import Channels from "./pages/Channels";
 import Recordings from "./pages/Recordings";
 import Schedules from "./pages/Schedules";
+import { ToastProvider } from "./toast";
 
 const ChannelDetail = lazy(() => import("./pages/ChannelDetail"));
 const RecordingPlayer = lazy(() => import("./pages/RecordingPlayer"));
@@ -13,38 +17,61 @@ const tabs = [
   { to: "/recordings", label: "Recordings", icon: "M4 5h16v14H4zM8 5v14M16 5v14" },
 ];
 
+const SEARCH_ICON = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4";
+
 export default function App() {
+  const [searchOpen, setSearchOpen] = useState(false);
   return (
-    <div className="app">
-      <nav className="nav" aria-label="Main">
-        <span className="nav-brand">
-          <img src="/logo.svg" alt="" width={28} height={28} />
-          Vraimo
-        </span>
-        <div className="nav-tabs">
-          {tabs.map((t) => (
-            <NavLink key={t.to} to={t.to} className="nav-tab">
-              <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={t.icon} />
-              </svg>
-              <span>{t.label}</span>
-            </NavLink>
-          ))}
+    <LiveStatusProvider>
+      <ToastProvider>
+        <div className="app">
+          <nav className="nav" aria-label="Main">
+            <span className="nav-brand">
+              <img src="/logo.svg" alt="" width={28} height={28} />
+              <span className="nav-brand-text">Vraimo</span>
+            </span>
+            <div className="nav-tabs">
+              {tabs.map((t) => (
+                <NavLink key={t.to} to={t.to} className="nav-tab">
+                  <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={t.icon} />
+                  </svg>
+                  <span>{t.label}</span>
+                </NavLink>
+              ))}
+              <button type="button" className="nav-tab mobile-search-tab" onClick={() => setSearchOpen(true)}>
+                <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={SEARCH_ICON} />
+                </svg>
+                <span>Search</span>
+              </button>
+            </div>
+            <ChannelSearch variant="dropdown" />
+          </nav>
+          {searchOpen && <ChannelSearch variant="overlay" onClose={() => setSearchOpen(false)} />}
+          <StatusBanner />
+          <main className="main">
+            <Suspense
+              fallback={
+                <div className="loading-state" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>Loading…</span>
+                </div>
+              }
+            >
+              <Routes>
+                <Route path="/" element={<Navigate to="/channels" replace />} />
+                <Route path="/channels" element={<Channels />} />
+                <Route path="/channels/:id" element={<ChannelDetail />} />
+                <Route path="/schedules" element={<Schedules />} />
+                <Route path="/recordings" element={<Recordings />} />
+                <Route path="/recordings/:id" element={<RecordingPlayer />} />
+                <Route path="*" element={<Navigate to="/channels" replace />} />
+              </Routes>
+            </Suspense>
+          </main>
         </div>
-      </nav>
-      <main className="main">
-        <Suspense fallback={<p className="muted center">Loading…</p>}>
-          <Routes>
-            <Route path="/" element={<Navigate to="/channels" replace />} />
-            <Route path="/channels" element={<Channels />} />
-            <Route path="/channels/:id" element={<ChannelDetail />} />
-            <Route path="/schedules" element={<Schedules />} />
-            <Route path="/recordings" element={<Recordings />} />
-            <Route path="/recordings/:id" element={<RecordingPlayer />} />
-            <Route path="*" element={<Navigate to="/channels" replace />} />
-          </Routes>
-        </Suspense>
-      </main>
-    </div>
+      </ToastProvider>
+    </LiveStatusProvider>
   );
 }

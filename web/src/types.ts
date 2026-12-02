@@ -71,6 +71,58 @@ export interface PlaybackSession extends StreamSession {
   inProgress: boolean;
 }
 
+export interface AudioTrack {
+  /** Position among the channel's audio streams. */
+  index: number;
+  /** ISO 639-2 code, e.g. "fin"; null when the broadcaster gives none. */
+  language: string | null;
+  codec: string;
+  /** Channel layout, e.g. "stereo" or "5.1(side)". */
+  channels: string;
+  flags: string[];
+}
+
+export interface SubtitleTrack {
+  /** Position among the channel's subtitle streams. */
+  index: number;
+  language: string | null;
+  codec: string;
+  flags: string[];
+}
+
+export interface ChannelSubtitles {
+  /** Subtitle tracks that can be shown (burned into the live picture); null until the channel has been watched. */
+  tracks: SubtitleTrack[] | null;
+  /** Selected track, or null when subtitles are off. */
+  selected: number | null;
+  /** A preference has been saved for this channel ("off" counts). */
+  chosen: boolean;
+}
+
+export interface ChannelAudio {
+  /** Known once the channel has been watched; null before that. */
+  tracks: AudioTrack[] | null;
+  /** Track used for live TV and recordings. */
+  selected: number;
+  /** A preference has been saved for this channel (otherwise the default track is in use). */
+  chosen: boolean;
+}
+
+export interface LiveInfo {
+  channelId: number;
+  channelName: string;
+  /** Devices watching the live stream, including this one. */
+  viewers: number;
+  /** Devices watching other than this browser. */
+  others: number;
+  /** Whether this browser has a player on the stream (possibly a leftover from a reload). */
+  watching: boolean;
+  /** Audio track currently streamed. */
+  audioIndex: number;
+  /** Subtitle track burned into the stream, or null. */
+  subtitleIndex: number | null;
+}
+
 export interface LiveStatus {
   recordingActive: boolean;
   recordingChannelId: number | null;
@@ -78,12 +130,14 @@ export interface LiveStatus {
   recording: {
     recordingId: number;
     channelId: number;
+    channelName: string;
     scheduleId: number;
     title: string;
     startTime: string;
     endTime: string;
   } | null;
   liveChannelId: number | null;
+  live: LiveInfo | null;
 }
 
 export interface ScheduleDefaults {
