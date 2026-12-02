@@ -23,21 +23,34 @@ async function safeEpg(channelId: number): Promise<EpgProgramme[]> {
   }
 }
 
+async function forEachConcurrent(ids: number[], fn: (id: number) => Promise<void>): Promise<void> {
+  let index = 0;
+  const worker = async () => {
+    while (index < ids.length) await fn(ids[index++]);
+  };
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+}
+
+// Full (future) EPG for several channels at once.
+router.get("/", async (req, res) => {
+  const ids = idsSchema.parse(req.query.ids);
+  const result: Record<number, EpgProgramme[]> = {};
+  await forEachConcurrent(ids, async (id) => {
+    result[id] = await safeEpg(id);
+  });
+  res.json(result);
+});
+
 router.get("/now-next", async (req, res) => {
   const ids = idsSchema.parse(req.query.ids);
   const result: Record<number, { now: EpgProgramme | null; next: EpgProgramme | null }> = {};
   const nowIso = new Date().toISOString();
-  let index = 0;
-  const worker = async () => {
-    while (index < ids.length) {
-      const id = ids[index++];
-      const programmes = await safeEpg(id);
-      const current = programmes.find((p) => p.start <= nowIso && p.end > nowIso) ?? null;
-      const next = programmes.find((p) => p.start >= (current?.end ?? nowIso)) ?? null;
-      result[id] = { now: current, next };
-    }
-  };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  await forEachConcurrent(ids, async (id) => {
+    const programmes = await safeEpg(id);
+    const current = programmes.find((p) => p.start <= nowIso && p.end > nowIso) ?? null;
+    const next = programmes.find((p) => p.start >= (current?.end ?? nowIso)) ?? null;
+    result[id] = { now: current, next };
+  });
   res.json(result);
 });
 

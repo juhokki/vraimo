@@ -3,7 +3,7 @@ import path from "node:path";
 import { Router } from "express";
 import { z } from "zod";
 import { config } from "../config.js";
-import { recordings, type Recording } from "../db.js";
+import { recordingEvents, recordings, type Recording } from "../db.js";
 import { HttpError } from "../http.js";
 import { PlaybackError, startPlayback, stopPlaybackForRecording } from "../playback.js";
 import { removeVod } from "../vod.js";
@@ -37,6 +37,11 @@ router.get("/", (_req, res) => {
 
 router.get("/:id", (req, res) => {
   res.json(withFileInfo(getOr404(req.params.id)));
+});
+
+// Full event history (starts, reconnects, stalls, throughput, errors), oldest first.
+router.get("/:id/events", (req, res) => {
+  res.json(recordingEvents.list(getOr404(req.params.id).id));
 });
 
 // Original file with HTTP range support; direct-play playlists reference byte ranges of it.

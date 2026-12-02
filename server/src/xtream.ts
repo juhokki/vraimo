@@ -1,4 +1,12 @@
+import crypto from "node:crypto";
 import { config } from "./config.js";
+
+/** Identifies the configured provider account (not secret: no password), so per-provider data survives switching. */
+export const providerKey = crypto
+  .createHash("sha256")
+  .update(`${config.xtream.baseUrl.toLowerCase()}\n${config.xtream.username}`)
+  .digest("hex")
+  .slice(0, 16);
 
 export interface Category {
   id: string;

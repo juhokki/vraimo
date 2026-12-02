@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { config } from "./config.js";
 import { recordings, schedules, type Recording, type Schedule } from "./db.js";
-import { stopLive } from "./live.js";
+import { RECORDING_STARTED, stopLiveSession } from "./live.js";
 import { buildFilePath, finalizeRecording, RecordingSession } from "./recorder.js";
+import { recLog } from "./recLog.js";
 
 const TICK_MS = 5_000;
 
@@ -19,6 +20,7 @@ export function isRecording(): boolean {
 export function activeRecording(): {
   recordingId: number;
   channelId: number;
+  channelName: string;
   scheduleId: number;
   title: string;
   startTime: string;
@@ -30,6 +32,7 @@ export function activeRecording(): {
   return {
     recordingId: active.recordingId,
     channelId: active.channelId,
+    channelName: schedule.channelName,
     scheduleId: schedule.id,
     title: schedule.title,
     startTime: schedule.startTime,
@@ -40,7 +43,7 @@ export function activeRecording(): {
 async function startSession(schedule: Schedule, existing?: Recording): Promise<void> {
   starting = true;
   try {
-    await stopLive("Stopped: a scheduled recording started");
+    await stopLiveSession(RECORDING_STARTED);
     let recording = existing;
     if (!recording) {
       recording = recordings.create({
@@ -86,7 +89,7 @@ async function recover(): Promise<void> {
   for (const rec of recordings.byStatus("recording")) {
     const schedule = rec.scheduleId != null ? schedules.get(rec.scheduleId) : undefined;
     if (schedule && schedule.status === "recording" && schedule.endTime > nowIso && !active) {
-      console.log(`[sched ${schedule.id}] resuming interrupted recording`);
+      recLog(rec.id, "warn", "Resuming after server restart");
       await startSession(schedule, rec);
     } else {
       await finalizeRecording(rec, schedule?.status === "cancelled" ? "cancelled" : undefined, "Interrupted by server restart");

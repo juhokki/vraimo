@@ -1,16 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { knownAudioTracks, resolveAudioIndex } from "./tracks.js";
 import { config } from "./config.js";
 import { recordings, schedules, type Recording, type Schedule } from "./db.js";
-import { stopPlaybackForRecording } from "./playback.js";
+import { finishPlaybackForRecording } from "./playback.js";
 import { enqueuePrepare } from "./vod.js";
 import { streamUrl } from "./xtream.js";
+import { recLog, recLogFile } from "./recLog.js";
 
 const STALL_TIMEOUT_MS = 30_000;
 const BACKOFF_MS = [2_000, 5_000, 10_000, 15_000, 30_000];
 const STABLE_RUN_MS = 60_000;
 const END_GRACE_MS = 2_000;
+const THROUGHPUT_LOG_MS = 5 * 60_000;
 
 export type StopReason = "end" | "cancel" | "shutdown";
 
@@ -66,13 +69,13 @@ export async function finalizeRecording(
   error?: string | null,
 ): Promise<void> {
   // Windows cannot rename a file another process (playback ffmpeg) has open.
-  await stopPlaybackForRecording(recording.id, "Recording finished");
+  await finishPlaybackForRecording(recording.id);
   const partial = partialPath(recording.filePath);
   if (fs.existsSync(partial)) {
     try {
       fs.renameSync(partial, recording.filePath);
     } catch (err) {
-      console.error(`Failed to rename ${partial}:`, err);
+      recLog(recording.id, "error", `Failed to rename ${partial}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   const size = fileSize(fs.existsSync(recording.filePath) ? recording.filePath : partial);
@@ -88,6 +91,11 @@ export async function finalizeRecording(
   if (recording.scheduleId != null) {
     schedules.setStatus(recording.scheduleId, scheduleStatus ?? (ok ? "completed" : "failed"), finalError);
   }
+  recLog(
+    recording.id,
+    ok ? "info" : "error",
+    ok ? `Finalized: ${(size / 1024 ** 2).toFixed(1)} MB` : `Failed: ${finalError}`,
+  );
   if (ok) enqueuePrepare(recording.id);
 }
 
@@ -104,6 +112,9 @@ export class RecordingSession {
   private endTimer: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private watchdog: NodeJS.Timeout | null = null;
+  private bytesSinceReport = 0;
+  private lastReportAt = Date.now();
+  private gotDataThisRun = false;
   readonly done: Promise<void>;
   private resolveDone!: () => void;
 
@@ -115,7 +126,7 @@ export class RecordingSession {
     this.out = fs.createWriteStream(partialPath(recording.filePath), { flags: "a" });
     this.out.on("error", (err) => {
       this.lastError = `Write error: ${err.message}`;
-      console.error(`[rec ${recording.id}] ${this.lastError}`);
+      recLog(recording.id, "error", this.lastError);
       void this.stop("end");
     });
     this.done = new Promise((r) => (this.resolveDone = r));
@@ -136,7 +147,12 @@ export class RecordingSession {
   start(): void {
     const msLeft = new Date(this.schedule.endTime).getTime() - Date.now();
     this.endTimer = setTimeout(() => void this.stop("end"), Math.max(0, msLeft));
-    this.watchdog = setInterval(() => this.checkStall(), 5_000);
+    recLog(this.recording.id, "info", `Session started for "${this.schedule.title}" until ${this.schedule.endTime}`);
+    this.lastReportAt = Date.now();
+    this.watchdog = setInterval(() => {
+      this.checkStall();
+      this.reportThroughput();
+    }, 5_000);
     this.spawnFfmpeg();
   }
 
@@ -150,8 +166,15 @@ export class RecordingSession {
     return this.done;
   }
 
+  // Decided once per recording so changing the channel's track mid-recording (or a reconnect) can't mix tracks in one file.
+  private audioMap: string | null = null;
+
   private spawnFfmpeg(): void {
     if (this.stopReason) return;
+    // Known audio layout: keep only the channel's selected track. Unknown (never watched): keep every track, as before.
+    this.audioMap ??= knownAudioTracks(this.schedule.channelId)?.length
+      ? `0:a:${resolveAudioIndex(this.schedule.channelId)}?`
+      : "0:a?";
     const args = [
       "-hide_banner",
       "-loglevel", "warning",
@@ -163,7 +186,7 @@ export class RecordingSession {
       "-reconnect_delay_max", "10",
       "-i", streamUrl(this.schedule.channelId),
       "-map", "0:v?",
-      "-map", "0:a?",
+      "-map", this.audioMap,
       // DVB subtitles and teletext are kept as-is for players like Plex and VLC.
       "-map", "0:s?",
       "-c", "copy",
@@ -171,13 +194,23 @@ export class RecordingSession {
       "pipe:1",
     ];
     this.stderrTail = "";
+    this.gotDataThisRun = false;
     this.runStartedAt = Date.now();
     this.lastDataAt = Date.now();
     const child = spawn(config.ffmpegPath, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     this.child = child;
+    recLog(this.recording.id, "info", `ffmpeg started (pid ${child.pid ?? "?"}, retries so far ${this.retryCount})`);
 
-    child.stdout!.on("data", () => {
+    child.stdout!.on("data", (chunk: Buffer) => {
+      const gap = Date.now() - this.lastDataAt;
       this.lastDataAt = Date.now();
+      this.bytesSinceReport += chunk.length;
+      if (!this.gotDataThisRun) {
+        this.gotDataThisRun = true;
+        recLog(this.recording.id, "info", `Receiving data (${((Date.now() - this.runStartedAt) / 1000).toFixed(1)} s after start)`);
+      } else if (gap > 10_000) {
+        recLog(this.recording.id, "warn", `Data resumed after ${(gap / 1000).toFixed(1)} s without data`);
+      }
       if (this.lastError) {
         this.lastError = null;
         recordings.update(this.recording.id, { error: null });
@@ -185,7 +218,9 @@ export class RecordingSession {
     });
     child.stdout!.pipe(this.out, { end: false });
     child.stderr!.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString()).slice(-2000);
+      const text = chunk.toString();
+      this.stderrTail = (this.stderrTail + text).slice(-2000);
+      for (const line of text.split(/\r?\n/)) if (line.trim()) recLogFile(this.recording.id, `ffmpeg: ${line.trim()}`);
     });
     let spawnError: string | null = null;
     let exited = false;
@@ -194,6 +229,13 @@ export class RecordingSession {
       exited = true;
       child.stdout?.unpipe(this.out);
       this.child = null;
+      const ranFor = ((Date.now() - this.runStartedAt) / 1000).toFixed(0);
+      recLog(
+        this.recording.id,
+        this.stopReason ? "info" : "warn",
+        `ffmpeg exited (code ${code ?? "null"}, signal ${signal ?? "none"}) after ${ranFor} s` +
+          (this.stopReason ? ` (stop: ${this.stopReason})` : ""),
+      );
       if (!this.stopReason) {
         const tail = this.stderrTail.trim().split(/\r?\n/).slice(-3).join(" | ");
         this.lastError = spawnError ?? (tail || `ffmpeg exited (code ${code ?? "null"}, signal ${signal ?? "none"})`);
@@ -219,16 +261,27 @@ export class RecordingSession {
     this.attempt++;
     this.retryCount++;
     recordings.update(this.recording.id, { retryCount: this.retryCount, error: this.lastError });
-    console.warn(`[rec ${this.recording.id}] stream broke (${this.lastError}); retry #${this.retryCount} in ${delay} ms`);
+    recLog(this.recording.id, "warn", `Stream broke (${this.lastError}); retry #${this.retryCount} in ${delay} ms`);
     this.retryTimer = setTimeout(() => this.spawnFfmpeg(), delay);
   }
 
   private checkStall(): void {
     if (this.child && Date.now() - this.lastDataAt > STALL_TIMEOUT_MS) {
-      console.warn(`[rec ${this.recording.id}] no data for ${STALL_TIMEOUT_MS / 1000}s, restarting ffmpeg`);
+      recLog(this.recording.id, "warn", `No data for ${STALL_TIMEOUT_MS / 1000} s, restarting ffmpeg`);
       this.stderrTail += "\nStalled: no data received";
       this.child.kill();
     }
+  }
+
+  // Periodic rate check: a feed that is connected but slower than real time shows up here.
+  private reportThroughput(): void {
+    const elapsed = Date.now() - this.lastReportAt;
+    if (elapsed < THROUGHPUT_LOG_MS) return;
+    const mbit = (this.bytesSinceReport * 8) / (elapsed / 1000) / 1e6;
+    const mb = (this.bytesSinceReport / 1024 ** 2).toFixed(1);
+    recLog(this.recording.id, "info", `${mb} MB in last ${(elapsed / 60_000).toFixed(1)} min (${mbit.toFixed(2)} Mbit/s)`);
+    this.bytesSinceReport = 0;
+    this.lastReportAt = Date.now();
   }
 
   private async finish(): Promise<void> {
@@ -246,7 +299,7 @@ export class RecordingSession {
       recordings.update(this.recording.id, { retryCount: this.retryCount });
       const rec = recordings.get(this.recording.id)!;
       await finalizeRecording(rec, this.stopReason === "cancel" ? "cancelled" : undefined, this.lastError);
-      console.log(`[rec ${this.recording.id}] finished (${this.stopReason ?? "end"}): ${rec.filePath}`);
+      recLog(this.recording.id, "info", `Session finished (${this.stopReason ?? "end"}): ${rec.filePath}`);
     }
     this.resolveDone();
   }

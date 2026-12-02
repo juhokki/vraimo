@@ -10,18 +10,35 @@ const IDLE_TIMEOUT_MS = 30 * 60_000;
 interface Entry {
   session: HlsSession;
   inProgress: boolean;
+  /** Resolves once the first playlist exists; concurrent requests for the same recording wait on it. */
+  ready: Promise<void>;
 }
 
 const entries = new Map<number, Entry>();
 
 export class PlaybackError extends Error {}
 
+// A recording that has just started may not have written anything yet (e.g. a live viewer is sent to it
+// the moment it takes over the connection): wait a little for the first data.
+const FIRST_DATA_WAIT_MS = 20_000;
+
+const hasData = (file: string) => fs.existsSync(file) && fs.statSync(file).size > 0;
+
+async function waitForData(file: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!hasData(file)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return true;
+}
+
 export async function startPlayback(
   recording: Recording,
 ): Promise<{ sessionId: string; playlistUrl: string; inProgress: boolean }> {
   const inProgress = recording.status === "recording";
   const source = inProgress ? partialPath(recording.filePath) : recording.filePath;
-  if (!fs.existsSync(source) || fs.statSync(source).size === 0) {
+  if (!(inProgress ? await waitForData(source, FIRST_DATA_WAIT_MS) : hasData(source))) {
     throw new PlaybackError("Recording file not found or empty");
   }
 
@@ -36,6 +53,8 @@ export async function startPlayback(
   const existing = entries.get(recording.id);
   if (existing && existing.inProgress === inProgress) {
     existing.session.lastAccess = Date.now();
+    // It may still be starting (another client asked a moment ago): don't hand out a playlist that doesn't exist yet.
+    await existing.ready;
     return { sessionId: existing.session.id, playlistUrl: playlistUrl(existing.session), inProgress };
   }
   if (existing) await stopPlaybackForRecording(recording.id, "Restarting playback");
@@ -56,14 +75,13 @@ export async function startPlayback(
       void s.stop(`Playback failed: ${error}`);
     }
   });
-  entries.set(recording.id, { session, inProgress });
   session.start();
-  try {
-    await session.waitForPlaylist();
-  } catch (err) {
+  const ready = session.waitForPlaylist().catch(async (err) => {
     await stopPlaybackForRecording(recording.id, "Failed to start playback");
     throw new PlaybackError(err instanceof Error ? err.message : String(err));
-  }
+  });
+  entries.set(recording.id, { session, inProgress, ready });
+  await ready;
   return { sessionId: session.id, playlistUrl: playlistUrl(session), inProgress };
 }
 
@@ -72,6 +90,21 @@ export async function stopPlaybackForRecording(recordingId: number, reason: stri
   if (!entry) return;
   entries.delete(recordingId);
   await entry.session.stop(reason);
+}
+
+/**
+ * The recording finished (or was stopped): its file must be released so it can be renamed, but viewers
+ * should keep their place. Close the following session's playlist instead of dropping it; it keeps
+ * being served (to new viewers too, until the prepared VOD takes over) until it goes idle.
+ */
+export async function finishPlaybackForRecording(recordingId: number): Promise<void> {
+  const entry = entries.get(recordingId);
+  if (!entry) return;
+  if (entry.inProgress && (await entry.ready.then(() => true, () => false)) && (await entry.session.finish())) {
+    entry.inProgress = false;
+    return;
+  }
+  await stopPlaybackForRecording(recordingId, "Recording finished");
 }
 
 setInterval(() => {

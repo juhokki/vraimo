@@ -8,10 +8,13 @@ import { resetHlsDirs, serveHlsFile, stopAllHls } from "./hls.js";
 import { initVod, serveVodFile, stopVod } from "./vod.js";
 import channelsRouter from "./routes/channels.js";
 import epgRouter from "./routes/epg.js";
+import favoritesRouter from "./routes/favorites.js";
 import liveRouter from "./routes/live.js";
+import { touchLiveViewer } from "./live.js";
 import recordingsRouter from "./routes/recordings.js";
 import schedulesRouter from "./routes/schedules.js";
 import { checkFfmpeg, startScheduler, stopScheduler } from "./scheduler.js";
+import { videoEncoder } from "./encoder.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -21,8 +24,12 @@ app.use("/api", channelsRouter);
 app.use("/api/schedules", schedulesRouter);
 app.use("/api/recordings", recordingsRouter);
 app.use("/api/epg", epgRouter);
+app.use("/api/favorites", favoritesRouter);
 app.use("/api/live", liveRouter);
-app.get("/api/hls/:sessionId/:file", (req, res) => serveHlsFile(req.params.sessionId, req.params.file, res));
+app.get("/api/hls/:sessionId/:file", (req, res) => {
+  touchLiveViewer(req.params.sessionId, req.query.viewer);
+  serveHlsFile(req.params.sessionId, req.params.file, res);
+});
 app.get("/api/vod/:id/:file", (req, res) => serveVodFile(req.params.id, req.params.file, res));
 app.use("/api", () => {
   throw new HttpError(404, "Not found");
@@ -38,6 +45,8 @@ if (fs.existsSync(webDist)) {
 app.use(errorHandler);
 
 checkFfmpeg();
+// Find out early whether subtitle burn-in can use the GPU, so the first subtitled stream starts promptly.
+void videoEncoder();
 resetHlsDirs();
 initVod();
 await startScheduler();
