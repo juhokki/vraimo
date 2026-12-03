@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +34,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,6 +90,8 @@ fun EpgGrid(
     onVisible: (List<Int>) -> Unit,
     onOpenChannel: (Int) -> Unit,
     onSelectProgramme: (Channel, EpgProgramme) -> Unit,
+    /** Attached to the first row's channel cell, so the caller can move focus into the guide. */
+    firstRowFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val tv = LocalIsTv.current
@@ -125,7 +129,7 @@ fun EpgGrid(
             // Time axis: "Now" in the corner, 30-minute labels with the day at each new day.
             Row(Modifier.fillMaxWidth().height(HEAD_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(channelColumn), contentAlignment = Alignment.CenterStart) {
-                    VButton("Now", { scope.launch { hScroll.animateScrollTo(0) } }, style = BtnStyle.Ghost)
+                    VButton({ scope.launch { hScroll.animateScrollTo(0) } }, style = BtnStyle.Ghost) { Text("Now", color = VColors.Primary) }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(hScroll)) {
                     Box(Modifier.width(trackWidth).fillMaxHeight()) {
@@ -147,9 +151,10 @@ fun EpgGrid(
             Box(Modifier.fillMaxWidth().height(1.dp).background(VColors.Border))
 
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                items(channels, key = { it.id }) { c ->
+                itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                     GuideRow(
                         channel = c,
+                        focusRequester = if (i == 0) firstRowFocus else null,
                         programmes = epg[c.id],
                         windowStart = windowStart,
                         windowEnd = windowEnd,
@@ -184,6 +189,7 @@ fun EpgGrid(
 @Composable
 private fun GuideRow(
     channel: Channel,
+    focusRequester: FocusRequester?,
     programmes: List<EpgProgramme>?,
     windowStart: Long,
     windowEnd: Long,
@@ -197,7 +203,8 @@ private fun GuideRow(
     Row(Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(vertical = 2.dp)) {
         GuideCell(
             onClick = { onOpenChannel(channel.id) },
-            modifier = Modifier.width(channelColumn).fillMaxHeight().padding(end = 2.dp),
+            modifier = Modifier.width(channelColumn).fillMaxHeight().padding(end = 2.dp)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ChannelLogo(channel.logo, size = 32.dp)
@@ -240,7 +247,7 @@ private fun GuideRow(
                         .offset(x = minutesToDp(now.toEpochMilli() - windowStart))
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(VColors.Primary),
+                        .background(VColors.Danger),
                 )
             }
         }

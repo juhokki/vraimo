@@ -158,8 +158,10 @@ fun IconButtonV(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     style: BtnStyle = BtnStyle.Default,
+    /** Overrides the style's content color (e.g. VColors.Primary like the web's .back-link / .refresh-btn). */
+    tint: Color? = null,
 ) = VButton(onClick, modifier, style, enabled) {
-    Icon(icon, contentDescription, Modifier.size(20.dp))
+    Icon(icon, contentDescription, Modifier.size(20.dp), tint = tint ?: LocalContentColor.current)
 }
 
 /** .card — optionally clickable/focusable (TV lists). */

@@ -97,10 +97,11 @@ Categories and a programme guide for the channels in the selected category.
   server and shared by all devices.
 - [ ] **CH-05 Selecting a category.** Selecting a category shows its channels
   (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
-- [ ] **CH-06 Small screens.** The category list and the guide are separate views. Opening a category is a
-  navigation step, so the system Back button and the back button in the guide header both return to the
-  list.
-- [ ] **CH-07 Large screens.** The list and the guide are side by side. With no category chosen, open the
+- [ ] **CH-06 Small screens and TV.** The category list and the guide are separate views. Opening a
+  category is a navigation step, so the system Back button and the back button in the guide header both
+  return to the list. On TV, opening a category moves focus to the first channel, and returning puts focus
+  back on the category that was open.
+- [ ] **CH-07 Large screens** (not TV). The list and the guide are side by side. With no category chosen, open the
   first favorite, or the first category if there are no favorites.
 - [ ] **CH-08 Returning to the page.** Coming back (Back) from a channel opened from the guide restores the
   selected category. On large screens it also scrolls the list to that category in the section it was
@@ -226,7 +227,8 @@ there is only the "Also watched" note ([CHD-08](#4-channel-page)).
   - Join the parts with " · ". Number duplicate names: "Finnish (1)", "Finnish (2)".
 - [ ] **CHD-17 First-time question.** The first time a channel has a real choice (more than one audio
   track, or subtitles) and no saved preference (`chosen: false`), open the same dialog by itself, once per
-  visit. It asks only about the kinds without a saved preference, says that the choice is saved for this
+  visit. The server also reports `chosen: false` when the saved audio or subtitle track is no longer on
+  the channel, so the question comes back then. It asks only about the kinds without a saved preference, says that the choice is saved for this
   channel on all devices and can be changed later with the settings button, and has "Not now" instead of
   "Cancel". Saving works as in CHD-15.
 - [ ] **CHD-18 Busy state.** While saving, the save button shows "Saving…" and the dialog's buttons and
@@ -299,7 +301,8 @@ Details of one programme, and the way to record it. Opened from the guide on the
   - title and channel
   - start date and time ("Tue 3 Dec, 20:00"), and the end time where space allows ("– 21:00")
   - duration ("1 h 30 min")
-  - a status badge: scheduled, recording, completed, failed or cancelled
+  - a status badge: scheduled, recording, failed or cancelled (the server removes a schedule once its
+    recording has completed; older servers may still list "completed")
   - the error message, if any
 - [ ] **SCH-03 Edit.** "Edit" is offered only for schedules with status scheduled, and opens the
   [Record dialog](#5-record-dialog) in edit mode.

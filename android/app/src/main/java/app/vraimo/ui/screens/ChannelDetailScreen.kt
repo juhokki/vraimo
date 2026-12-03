@@ -1,6 +1,7 @@
 package app.vraimo.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,12 +142,23 @@ fun ChannelDetailScreen(
         }
     }
 
-    var fullscreen by remember { mutableStateOf(false) }
-    LaunchedEffect(playing) { if (!playing) fullscreen = false }
-    val videoFullscreen = playing && (tv || fullscreen)
+    // Android goes straight to full-screen video: while the stream starts, while it plays and while it
+    // rejoins after a track change. The page shows only when live TV can't play (recording, busy, error).
+    val awaitingAutoplay = autoplay && !vm.autoplayHandled
+    // Set by Back: stay a black full-screen view while the screen animates away, so stopping the
+    // stream doesn't flash the channel page.
+    var leaving by remember { mutableStateOf(false) }
+    val videoFullscreen = leaving || playing || vm.startingLive || awaitingAutoplay
     HideChrome(videoFullscreen)
-    if (!tv) FullscreenEffect(videoFullscreen) { fullscreen = false }
-    if (tv) BackHandler(playing) { vm.stopLive() }
+    // Back leaves the channel, not just full screen: the channel page is skipped.
+    val leave = {
+        leaving = true
+        vm.stopLive()
+        onBack()
+    }
+    if (tv) BackHandler(videoFullscreen, leave) else FullscreenEffect(videoFullscreen, leave)
+    var controlsVisible by remember { mutableStateOf(false) }
+    var tracksButtonFocused by remember { mutableStateOf(false) }
 
     val playFocus = remember { FocusRequester() }
     if (tv) AutoFocus(playFocus, enabled = !playing && !recordingHere && !vm.stoppedByRecording)
@@ -147,26 +167,53 @@ fun ChannelDetailScreen(
     val recordNow = { vm.recordNow(name) }
 
     if (videoFullscreen) {
-        Box(Modifier.fillMaxSize()) {
-            PlayerSurface(
-                vm.controller,
-                Modifier.fillMaxSize(),
-                fullscreen = true,
-                onFullscreenChange = if (tv) null else { on -> fullscreen = on },
-                requestFocus = tv,
-            )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                // TV remotes: the Menu key also opens Audio & subtitles.
+                .onPreviewKeyEvent { e ->
+                    val menu = e.type == KeyEventType.KeyUp && e.key == Key.Menu && hasTrackChoice
+                    if (menu) openSettings()
+                    menu
+                },
+        ) {
+            if (playing) {
+                PlayerSurface(
+                    vm.controller,
+                    Modifier.fillMaxSize(),
+                    requestFocus = tv,
+                    onControlsVisibilityChange = { controlsVisible = it },
+                )
+            } else if (!leaving) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(color = VColors.Primary)
+                    Text("Starting live stream…", color = Color.White)
+                }
+            }
             if (others > 0) ViewersPill(others, Modifier.align(Alignment.TopStart).padding(16.dp))
+            // Shown together with the player's controls (tap on phones, OK / Down on the remote).
+            if (playing && hasTrackChoice && (controlsVisible || tracksButtonFocused)) {
+                VButton(
+                    onClick = openSettings,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .onFocusChanged { tracksButtonFocused = it.isFocused },
+                ) {
+                    Icon(VIcons.Tune, null)
+                    Text("Audio & subtitles")
+                }
+            }
         }
     } else {
         val playerSlot = @Composable {
             val rec = status?.recording
             when {
-                playing -> PlayerSurface(
-                    vm.controller,
-                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(VShapes.Radius),
-                    fullscreen = false,
-                    onFullscreenChange = { on -> fullscreen = on },
-                )
                 vm.stoppedByRecording && recordingElsewhere && rec != null -> RecordingStartedNotice(
                     rec,
                     onWatch = { onWatchRecording(rec.recordingId) },

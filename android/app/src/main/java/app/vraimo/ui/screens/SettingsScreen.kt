@@ -41,7 +41,6 @@ import app.vraimo.ui.components.ErrorText
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.PageTitle
 import app.vraimo.ui.components.VButton
-import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.VTextField
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VType
@@ -138,10 +137,6 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PageTitle("Settings")
-        VCard(Modifier.fillMaxWidth()) {
-            Muted("Connected to", style = VType.Small)
-            Text(api.baseUrl.toString().trimEnd('/'))
-        }
         ServerForm(initial = api.baseUrl.toString().trimEnd('/'))
     }
 }

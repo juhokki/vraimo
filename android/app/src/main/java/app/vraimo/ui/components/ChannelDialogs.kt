@@ -233,7 +233,7 @@ fun ProgrammeDialog(
                 "${formatDay(programme.start)} · ${formatTime(programme.start)} – ${formatTime(programme.end)}",
                 style = VType.Small,
             )
-            if (isNow) Pill("Now", VColors.Danger, Color.White)
+            if (isNow) Pill("Now", VColors.Primary, VColors.PrimaryText)
         }
         if (isNow) ProgressBar(progressFraction(programme.start, programme.end, now))
         if (programme.description.isNotBlank()) {

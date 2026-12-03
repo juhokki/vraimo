@@ -70,7 +70,7 @@ fun DetailHeader(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!LocalIsTv.current) IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost)
+        if (!LocalIsTv.current) IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost, tint = VColors.Primary)
         leading?.invoke()
         PageTitle(title, Modifier.weight(1f))
         action?.invoke()
@@ -111,7 +111,7 @@ fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onSelec
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small)
-                            if (isNow) Pill("Now", VColors.Danger, Color.White)
+                            if (isNow) Pill("Now", VColors.Primary, VColors.PrimaryText)
                         }
                         Text(p.title, style = VType.Strong)
                         if (p.description.isNotBlank()) Muted(p.description, style = VType.Small, maxLines = 2)

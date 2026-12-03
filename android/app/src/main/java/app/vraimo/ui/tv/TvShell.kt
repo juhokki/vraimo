@@ -99,31 +99,33 @@ fun TvShell() {
                             ) {
                                 Text("Vraimo", style = VType.SectionTitle)
                             }
-                            // Search opens over the current page (spec section 2).
-                            NavigationDrawerItem(
-                                selected = false,
-                                onClick = { searchOpen = true },
-                                modifier = Modifier.focusProperties { up = FocusRequester.Cancel },
-                                leadingContent = { Icon(VIcons.Search, null, Modifier.size(24.dp), tint = TvLocalContentColor.current) },
-                                colors = NavigationDrawerItemDefaults.colors(
-                                    containerColor = VColors.Surface,
-                                    contentColor = VColors.Text,
-                                    inactiveContentColor = VColors.Text,
-                                    focusedContainerColor = VColors.Surface2,
-                                    focusedContentColor = VColors.Text,
-                                ),
-                                shape = NavigationDrawerItemDefaults.shape(VShapes.Radius),
-                            ) {
-                                Text("Search", color = TvLocalContentColor.current)
-                            }
                             Tab.entries.forEach { tab ->
-                                if (tab == Tab.Settings) Spacer(Modifier.weight(1f))
+                                if (tab == Tab.Settings) {
+                                    // Search opens over the current page (spec section 2), after the main tabs like on mobile.
+                                    NavigationDrawerItem(
+                                        selected = false,
+                                        onClick = { searchOpen = true },
+                                        leadingContent = { Icon(VIcons.Search, null, Modifier.size(24.dp), tint = TvLocalContentColor.current) },
+                                        colors = NavigationDrawerItemDefaults.colors(
+                                            containerColor = VColors.Surface,
+                                            contentColor = VColors.Text,
+                                            inactiveContentColor = VColors.Text,
+                                            focusedContainerColor = VColors.Surface2,
+                                            focusedContentColor = VColors.Text,
+                                        ),
+                                        shape = NavigationDrawerItemDefaults.shape(VShapes.Radius),
+                                    ) {
+                                        Text("Search", color = TvLocalContentColor.current)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                }
                                 val selected = tab == current
                                 NavigationDrawerItem(
                                     selected = selected,
                                     onClick = { nav.openTab(tab) },
                                     // Keep Up/Down inside the drawer at its first and last items.
                                     modifier = Modifier.focusProperties {
+                                        if (tab == Tab.entries.first()) up = FocusRequester.Cancel
                                         if (tab == Tab.entries.last()) down = FocusRequester.Cancel
                                     },
                                     leadingContent = {

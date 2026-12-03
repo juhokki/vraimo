@@ -30,6 +30,8 @@ fun PlayerSurface(
     fullscreen: Boolean = false,
     onFullscreenChange: ((Boolean) -> Unit)? = null,
     requestFocus: Boolean = false,
+    /** Follows the built-in controls showing and hiding (for buttons drawn over the video). */
+    onControlsVisibilityChange: ((Boolean) -> Unit)? = null,
 ) {
     Box(modifier.background(Color.Black)) {
         AndroidView(
@@ -55,6 +57,9 @@ fun PlayerSurface(
                 } else {
                     view.setFullscreenButtonClickListener(null)
                 }
+                view.setControllerVisibilityListener(
+                    onControlsVisibilityChange?.let { cb -> PlayerView.ControllerVisibilityListener { cb(it == android.view.View.VISIBLE) } },
+                )
             },
             onRelease = { it.player = null },
         )

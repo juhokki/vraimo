@@ -81,9 +81,14 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
         }
     }
 
+    /** The category last opened; TV puts focus back on it when returning to the list. */
+    var lastCategory by mutableStateOf<String?>(null)
+        private set
+
     fun select(id: String, from: CategorySection) {
         section = from
         category.value = id
+        lastCategory = id
     }
 
     fun clearSelection() {
@@ -167,8 +172,9 @@ class ChannelDetailViewModel(
     var switchToRecording by mutableStateOf<Int?>(null)
     var selectedProgramme by mutableStateOf<EpgProgramme?>(null)
     var trackDialog by mutableStateOf<TrackDialogMode?>(null)
-    /** Autoplay runs once per visit, not again after returning to this screen (CHD-03). */
-    var autoplayHandled = false
+    /** Autoplay runs once per visit, not again after returning to this screen (CHD-03). State: the screen
+     *  shows full-screen "Starting…" until autoplay has decided. */
+    var autoplayHandled by mutableStateOf(false)
     /** The first-time track question is asked once per visit (CHD-17). */
     var tracksPrompted = false
 

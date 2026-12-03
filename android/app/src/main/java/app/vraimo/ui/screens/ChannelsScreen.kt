@@ -117,7 +117,8 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
     val favoriteList = remember(categories.data, favIds) { categories.data.orEmpty().filter { favIds?.contains(it.id) == true } }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = tv || maxWidth >= WIDE_MIN
+        // TV works like small screens (list, then guide), so the guide gets the whole width.
+        val wide = !tv && maxWidth >= WIDE_MIN
 
         // CH-07: large screens always show a category: the first favorite, else the first category.
         LaunchedEffect(wide, categoryId, favoritesSettled, categories.data) {
@@ -138,21 +139,29 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                 loading = categories.loading,
                 error = categories.error,
                 favoriteList = favoriteList,
-                selectedId = categoryId,
-                scrollToSelected = wide,
+                // TV: returning to the list scrolls to and focuses the category just closed.
+                selectedId = categoryId ?: if (tv) vm.lastCategory else null,
+                scrollToSelected = wide || tv,
                 modifier = modifier,
             )
         }
         val guidePanel = @Composable { modifier: Modifier ->
             val id = categoryId
             val name = categories.data?.firstOrNull { it.id == id }?.name
+            // TV: the category list is gone, so move focus to the first channel once per opened category.
+            val firstRow = remember { FocusRequester() }
+            var focusedFirst by rememberSaveable(id) { mutableStateOf(false) }
+            val hasRows = channels.data?.isNotEmpty() == true
+            LaunchedEffect(tv, id, hasRows) {
+                if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
+            }
             Column(modifier) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!wide) IconButtonV(VIcons.Back, "Back to categories", { vm.clearSelection() }, style = BtnStyle.Ghost)
+                    if (!wide) IconButtonV(VIcons.Back, "Back to categories", { vm.clearSelection() }, style = BtnStyle.Ghost, tint = VColors.Primary)
                     if (name != null && id != null) {
                         PageTitle(name, Modifier.weight(1f))
                         val isFavorite = favIds?.contains(id) == true
@@ -161,6 +170,8 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                             if (isFavorite) "Remove from favorites" else "Add to favorites",
                             { vm.toggleFavorite(id) },
                             style = BtnStyle.Ghost,
+                            // .star-btn: muted outline, purple when a favorite.
+                            tint = if (isFavorite) VColors.Primary else VColors.Muted,
                         )
                     }
                 }
@@ -178,6 +189,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         onVisible = vm.epg::onVisible,
                         onOpenChannel = onOpenChannel,
                         onSelectProgramme = { c, p -> selected = c to p },
+                        firstRowFocus = firstRow,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -268,7 +280,7 @@ private fun CategoryPanel(
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PageTitle("Categories", Modifier.weight(1f))
-            IconButtonV(VIcons.Refresh, "Refresh channels", vm::refresh, enabled = !vm.refreshing, style = BtnStyle.Ghost)
+            IconButtonV(VIcons.Refresh, "Refresh channels", vm::refresh, enabled = !vm.refreshing, style = BtnStyle.Ghost, tint = VColors.Primary)
         }
         when {
             error != null && categories == null -> ErrorText(error)
@@ -365,7 +377,7 @@ private fun CategoryItem(name: String, selected: Boolean, starred: Boolean, onCl
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (starred) Icon(VIcons.StarFilled, "Favorite", Modifier.size(16.dp), tint = VColors.Warn)
+        if (starred) Icon(VIcons.StarFilled, "Favorite", Modifier.size(16.dp), tint = VColors.Primary)
         Icon(VIcons.Chevron, null, Modifier.size(18.dp).alpha(0.6f), tint = VColors.Text)
     }
 }
