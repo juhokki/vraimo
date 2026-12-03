@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Release signing credentials live in the gitignored android/local.properties (vraimo.* keys).
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val releaseStoreFile: String? = localProps.getProperty("vraimo.storeFile")
 
 android {
     namespace = "app.vraimo"
@@ -14,12 +22,25 @@ android {
         applicationId = "app.vraimo"
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            releaseStoreFile?.let { storeFile = file(it) }
+            storePassword = localProps.getProperty("vraimo.storePassword")
+            keyAlias = localProps.getProperty("vraimo.keyAlias")
+            keyPassword = localProps.getProperty("vraimo.keyPassword")
+        }
     }
 
     buildTypes {
         release {
+            // Without credentials (e.g. a fresh checkout) the release APK is built unsigned.
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
