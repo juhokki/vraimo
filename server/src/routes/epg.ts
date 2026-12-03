@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../http.js";
-import { getEpg, type EpgProgramme } from "../xtream.js";
+import { EpgUnavailableError, getEpg, type EpgProgramme } from "../xtream.js";
 
 const router = Router();
 
 const MAX_IDS = 50;
-const CONCURRENCY = 4;
+const CONCURRENCY = 2;
 
 const idsSchema = z
   .string()
@@ -18,7 +18,10 @@ async function safeEpg(channelId: number): Promise<EpgProgramme[]> {
   try {
     return await getEpg(channelId);
   } catch (err) {
-    console.warn(`EPG fetch failed for channel ${channelId}:`, err instanceof Error ? err.message : err);
+    // Paused or backed off: already logged when it started.
+    if (!(err instanceof EpgUnavailableError)) {
+      console.warn(`EPG fetch failed for channel ${channelId}:`, err instanceof Error ? err.message : err);
+    }
     return [];
   }
 }
@@ -59,6 +62,10 @@ router.get("/:channelId", async (req, res) => {
   try {
     res.json(await getEpg(channelId));
   } catch (err) {
+    if (err instanceof EpgUnavailableError) {
+      res.set("Retry-After", String(Math.ceil(err.retryAfterMs / 1000)));
+      throw new HttpError(503, err.message);
+    }
     console.error("EPG fetch failed:", err);
     throw new HttpError(502, "Failed to fetch EPG from IPTV source");
   }

@@ -49,8 +49,29 @@ async function apiCall<T>(action: string, params: Record<string, string> = {}): 
   url.searchParams.set("action", action);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`Xtream ${action} failed: HTTP ${res.status}`);
+  if (!res.ok) {
+    throw new XtreamHttpError(action, res.status, parseRetryAfter(res.headers.get("retry-after")));
+  }
   return (await res.json()) as T;
+}
+
+export class XtreamHttpError extends Error {
+  constructor(
+    action: string,
+    public status: number,
+    /** From the Retry-After header, if the provider sent one. */
+    public retryAfterMs: number | null,
+  ) {
+    super(`Xtream ${action} failed: HTTP ${status}`);
+  }
+}
+
+function parseRetryAfter(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
 }
 
 async function fetchAll(): Promise<Cache> {
@@ -119,8 +140,27 @@ interface RawEpgListing {
   stop_timestamp?: string | number;
 }
 
-const EPG_TTL_MS = 15 * 60_000;
-const epgCache = new Map<number, { fetchedAt: number; programmes: EpgProgramme[] }>();
+/** Full guide (get_simple_data_table, several days); ended programmes are filtered per response. */
+const EPG_FULL_TTL_MS = 3 * 60 * 60_000;
+/** Short guide fallback (20 entries) or no data: runs out sooner. */
+const EPG_SHORT_TTL_MS = 30 * 60_000;
+/** After a failed fetch, the channel is not asked again for this long (stale data is served meanwhile). */
+const EPG_FAILURE_BACKOFF_MS = 5 * 60_000;
+/** Pause for all EPG calls after HTTP 429 without a Retry-After header. */
+const EPG_RATE_LIMIT_PAUSE_MS = 60_000;
+
+const epgCache = new Map<number, { expiresAt: number; programmes: EpgProgramme[] }>();
+const epgFailedUntil = new Map<number, number>();
+const epgInflight = new Map<number, Promise<EpgProgramme[]>>();
+/** Provider rate limit: no EPG calls before this time. */
+let epgPausedUntil = 0;
+
+/** No guide data now: the provider is rate limiting or failed recently, and nothing is cached. */
+export class EpgUnavailableError extends Error {
+  constructor(public retryAfterMs: number) {
+    super("EPG temporarily unavailable from IPTV source");
+  }
+}
 
 function decodeBase64(value: string | undefined): string {
   if (!value) return "";
@@ -150,19 +190,67 @@ function parseListings(raw: unknown): EpgProgramme[] {
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
-export async function getEpg(channelId: number): Promise<EpgProgramme[]> {
-  const cached = epgCache.get(channelId);
-  let programmes: EpgProgramme[];
-  if (cached && Date.now() - cached.fetchedAt < EPG_TTL_MS) {
-    programmes = cached.programmes;
-  } else {
-    const id = String(channelId);
-    programmes = parseListings(await apiCall<unknown>("get_simple_data_table", { stream_id: id }));
-    if (programmes.length === 0) {
-      programmes = parseListings(await apiCall<unknown>("get_short_epg", { stream_id: id, limit: "20" }));
-    }
-    epgCache.set(channelId, { fetchedAt: Date.now(), programmes });
-  }
+async function fetchEpg(channelId: number): Promise<{ programmes: EpgProgramme[]; ttlMs: number }> {
+  const id = String(channelId);
+  const full = parseListings(await apiCall<unknown>("get_simple_data_table", { stream_id: id }));
+  if (full.length > 0) return { programmes: full, ttlMs: EPG_FULL_TTL_MS };
+  if (Date.now() < epgPausedUntil) throw new EpgUnavailableError(epgPausedUntil - Date.now());
+  const short = parseListings(await apiCall<unknown>("get_short_epg", { stream_id: id, limit: "20" }));
+  return { programmes: short, ttlMs: EPG_SHORT_TTL_MS };
+}
+
+/** One provider fetch per channel at a time; concurrent callers share it. */
+function loadEpg(channelId: number): Promise<EpgProgramme[]> {
+  let promise = epgInflight.get(channelId);
+  if (promise) return promise;
+  promise = fetchEpg(channelId)
+    .then(({ programmes, ttlMs }) => {
+      epgCache.set(channelId, { expiresAt: Date.now() + ttlMs, programmes });
+      epgFailedUntil.delete(channelId);
+      return programmes;
+    })
+    .catch((err: unknown) => {
+      const now = Date.now();
+      if (err instanceof XtreamHttpError && err.status === 429) {
+        const pause = err.retryAfterMs ?? EPG_RATE_LIMIT_PAUSE_MS;
+        if (now + pause > epgPausedUntil) {
+          epgPausedUntil = now + pause;
+          console.warn(`IPTV source rate limited EPG requests (HTTP 429); pausing EPG calls for ${Math.ceil(pause / 1000)} s`);
+        }
+      }
+      if (!(err instanceof EpgUnavailableError)) epgFailedUntil.set(channelId, now + EPG_FAILURE_BACKOFF_MS);
+      throw err;
+    })
+    .finally(() => epgInflight.delete(channelId));
+  epgInflight.set(channelId, promise);
+  return promise;
+}
+
+function notEnded(programmes: EpgProgramme[]): EpgProgramme[] {
   const nowIso = new Date().toISOString();
   return programmes.filter((p) => p.end > nowIso);
+}
+
+/**
+ * Guide data for a channel (programmes that have not ended). Served from cache while fresh. When a
+ * refetch fails, or EPG calls are paused or backed off, stale cached data is served instead. Throws
+ * (EpgUnavailableError or the fetch error) only when nothing is cached.
+ */
+export async function getEpg(channelId: number): Promise<EpgProgramme[]> {
+  const now = Date.now();
+  const cached = epgCache.get(channelId);
+  if (cached && now < cached.expiresAt) return notEnded(cached.programmes);
+
+  const blockedUntil = Math.max(epgPausedUntil, epgFailedUntil.get(channelId) ?? 0);
+  if (now < blockedUntil) {
+    if (cached) return notEnded(cached.programmes);
+    throw new EpgUnavailableError(blockedUntil - now);
+  }
+
+  try {
+    return notEnded(await loadEpg(channelId));
+  } catch (err) {
+    if (cached) return notEnded(cached.programmes);
+    throw err;
+  }
 }
