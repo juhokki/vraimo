@@ -98,7 +98,7 @@ adb reverse tcp:8080 tcp:8080    # repeat after each emulator restart
 
 Open Vraimo on the emulator and enter `localhost:8080` as the server address. On a TV emulator, the arrow keys act as the D-pad, Enter selects and Esc goes back.
 
-The emulator's video decoder may fail on some 1080p channels ("could not decode the video"); real devices decode them in hardware.
+The emulator's hardware video decoder (`c2.goldfish.h264.decoder`) may fail to play streams ("could not decode the video"); real devices are not affected. Start the emulator with `-feature -HardwareDecoder` to use Android's software decoder instead, e.g. `emulator -avd <name> -feature -HardwareDecoder`.
 
 ## Notes
 

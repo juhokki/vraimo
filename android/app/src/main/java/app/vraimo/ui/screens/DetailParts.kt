@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,6 +36,7 @@ import app.vraimo.data.formatDay
 import app.vraimo.data.formatTime
 import app.vraimo.data.progressFraction
 import app.vraimo.ui.common.LocalApi
+import app.vraimo.ui.common.rememberToast
 import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.ConfirmDialog
 import app.vraimo.ui.components.DialogSummary
@@ -87,8 +91,11 @@ fun PlayerPreview(modifier: Modifier = Modifier, content: @Composable BoxScope.(
     )
 }
 
-/** EpgList.tsx as LazyColumn items, grouped by day. */
-fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onRecord: (EpgProgramme) -> Unit) {
+/**
+ * EpgList.tsx as LazyColumn items, grouped by day. Each programme is selectable as a whole and opens its
+ * details (spec CHD-19/20); recording goes through that dialog.
+ */
+fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onSelect: (EpgProgramme) -> Unit) {
     var lastDay = ""
     val withDays = programmes.map { p ->
         val day = formatDay(p.start)
@@ -99,8 +106,8 @@ fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onRecor
     items(withDays, key = { (p, _, _) -> "${p.start}-${p.title}" }) { (p, day, isNow) ->
         Column {
             day?.let { Muted(it, style = VType.Label, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
-            VCard(Modifier.fillMaxWidth(), highlighted = isNow) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            VCard(Modifier.fillMaxWidth(), highlighted = isNow, onClick = { onSelect(p) }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small)
@@ -110,10 +117,7 @@ fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onRecor
                         if (p.description.isNotBlank()) Muted(p.description, style = VType.Small, maxLines = 2)
                         if (isNow) ProgressBar(progressFraction(p.start, p.end, now), Modifier.padding(top = 4.dp))
                     }
-                    VButton(onClick = { onRecord(p) }) {
-                        RecDot(pulse = false)
-                        Text("Record")
-                    }
+                    Icon(VIcons.Chevron, null, Modifier.size(20.dp).alpha(0.6f), tint = VColors.Text)
                 }
             }
         }
@@ -132,6 +136,7 @@ fun RecordingInfoCard(rec: ActiveRecording, onWatch: () -> Unit, onStopped: () -
         }
     }
     var confirmStop by remember { mutableStateOf(false) }
+    val toast = rememberToast()
 
     VCard(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -162,6 +167,7 @@ fun RecordingInfoCard(rec: ActiveRecording, onWatch: () -> Unit, onStopped: () -
             onDismiss = { confirmStop = false },
             onConfirm = {
                 api.deleteSchedule(rec.scheduleId)
+                toast("Recording stopped")
                 confirmStop = false
                 onStopped()
             },

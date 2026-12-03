@@ -17,9 +17,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -34,7 +36,14 @@ import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.NavigationDrawerItemDefaults
 import app.vraimo.R
 import app.vraimo.ui.LocalChromeHidden
+import app.vraimo.ui.ChannelRoute
 import app.vraimo.ui.LocalScreenPadding
+import app.vraimo.ui.components.ChannelSearchOverlay
+import app.vraimo.ui.theme.VIcons
+import app.vraimo.ui.ShellBanners
+import app.vraimo.ui.common.PollLiveStatus
+import app.vraimo.ui.common.liveStatusStore
+import app.vraimo.ui.components.ToastHost
 import app.vraimo.ui.Tab
 import app.vraimo.ui.VraimoNavHost
 import app.vraimo.ui.currentTab
@@ -50,6 +59,8 @@ fun TvShell() {
     val chromeHidden = remember { mutableStateOf(false) }
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
+    PollLiveStatus(liveStatusStore())
+    var searchOpen by remember { mutableStateOf(false) }
     // Keeps screen state when full-screen video moves the host out of the drawer.
     val host = remember { movableContentOf { VraimoNavHost(nav, Modifier.fillMaxSize()) } }
 
@@ -88,6 +99,23 @@ fun TvShell() {
                             ) {
                                 Text("Vraimo", style = VType.SectionTitle)
                             }
+                            // Search opens over the current page (spec section 2).
+                            NavigationDrawerItem(
+                                selected = false,
+                                onClick = { searchOpen = true },
+                                modifier = Modifier.focusProperties { up = FocusRequester.Cancel },
+                                leadingContent = { Icon(VIcons.Search, null, Modifier.size(24.dp), tint = TvLocalContentColor.current) },
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    containerColor = VColors.Surface,
+                                    contentColor = VColors.Text,
+                                    inactiveContentColor = VColors.Text,
+                                    focusedContainerColor = VColors.Surface2,
+                                    focusedContentColor = VColors.Text,
+                                ),
+                                shape = NavigationDrawerItemDefaults.shape(VShapes.Radius),
+                            ) {
+                                Text("Search", color = TvLocalContentColor.current)
+                            }
                             Tab.entries.forEach { tab ->
                                 if (tab == Tab.Settings) Spacer(Modifier.weight(1f))
                                 val selected = tab == current
@@ -96,7 +124,6 @@ fun TvShell() {
                                     onClick = { nav.openTab(tab) },
                                     // Keep Up/Down inside the drawer at its first and last items.
                                     modifier = Modifier.focusProperties {
-                                        if (tab == Tab.entries.first()) up = FocusRequester.Cancel
                                         if (tab == Tab.entries.last()) down = FocusRequester.Cancel
                                     },
                                     leadingContent = {
@@ -124,9 +151,22 @@ fun TvShell() {
                         }
                     },
                 ) {
-                    host()
+                    Column(Modifier.fillMaxSize()) {
+                        ShellBanners(nav, entry)
+                        Box(Modifier.weight(1f)) { host() }
+                    }
                 }
             }
+            ToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp))
         }
+    }
+    if (searchOpen) {
+        ChannelSearchOverlay(
+            onOpenChannel = {
+                searchOpen = false
+                nav.navigate(ChannelRoute(it, autoplay = true))
+            },
+            onClose = { searchOpen = false },
+        )
     }
 }

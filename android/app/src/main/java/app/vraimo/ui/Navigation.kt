@@ -8,6 +8,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -21,11 +22,13 @@ import app.vraimo.ui.screens.RecordingPlayerScreen
 import app.vraimo.ui.screens.RecordingsScreen
 import app.vraimo.ui.screens.SchedulesScreen
 import app.vraimo.ui.screens.SettingsScreen
+import app.vraimo.ui.components.StatusBanners
 import app.vraimo.ui.theme.VIcons
 import kotlinx.serialization.Serializable
 
 @Serializable object ChannelsRoute
-@Serializable data class ChannelRoute(val id: Int)
+/** autoplay: start live TV on arrival (from the guide, search or the live banner; spec CHD-03). */
+@Serializable data class ChannelRoute(val id: Int, val autoplay: Boolean = false)
 @Serializable object SchedulesRoute
 @Serializable object RecordingsRoute
 @Serializable data class RecordingRoute(val id: Int)
@@ -45,6 +48,20 @@ fun NavDestination?.currentTab(): Tab? = when {
     hasRoute(RecordingsRoute::class) || hasRoute(RecordingRoute::class) -> Tab.Recordings
     hasRoute(SettingsRoute::class) -> Tab.Settings
     else -> null
+}
+
+/** Id of the recording whose player is open, if any. */
+fun NavBackStackEntry?.openRecordingId(): Int? =
+    this?.takeIf { it.destination.hasRoute(RecordingRoute::class) }?.toRoute<RecordingRoute>()?.id
+
+/** Recording banner and live banner actions, shared by both shells. */
+@Composable
+fun ShellBanners(nav: NavHostController, entry: NavBackStackEntry?) {
+    StatusBanners(
+        currentRecordingId = entry.openRecordingId(),
+        onWatchRecording = { nav.navigate(RecordingRoute(it)) },
+        onJoin = { nav.navigate(ChannelRoute(it, autoplay = true)) },
+    )
 }
 
 fun NavHostController.openTab(tab: Tab) {
@@ -74,11 +91,13 @@ fun HideChrome(hidden: Boolean) {
 fun VraimoNavHost(nav: NavHostController, modifier: Modifier = Modifier) {
     NavHost(nav, startDestination = ChannelsRoute, modifier = modifier) {
         composable<ChannelsRoute> {
-            ChannelsScreen(onOpenChannel = { nav.navigate(ChannelRoute(it)) })
+            ChannelsScreen(onOpenChannel = { nav.navigate(ChannelRoute(it, autoplay = true)) })
         }
         composable<ChannelRoute> { entry ->
+            val route = entry.toRoute<ChannelRoute>()
             ChannelDetailScreen(
-                channelId = entry.toRoute<ChannelRoute>().id,
+                channelId = route.id,
+                autoplay = route.autoplay,
                 onBack = { nav.popBackStack() },
                 onWatchRecording = { nav.navigate(RecordingRoute(it)) },
             )

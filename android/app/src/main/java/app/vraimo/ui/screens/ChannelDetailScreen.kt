@@ -2,6 +2,7 @@ package app.vraimo.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,11 +31,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.vraimo.data.ActiveRecording
 import app.vraimo.data.ChannelRef
 import app.vraimo.data.EpgProgramme
 import app.vraimo.data.programmeDefaults
@@ -44,41 +49,90 @@ import app.vraimo.ui.common.ChannelDetailViewModel
 import app.vraimo.ui.common.ResState
 import app.vraimo.ui.common.vraimoViewModel
 import app.vraimo.ui.components.AutoFocus
+import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.CenterMessage
 import app.vraimo.ui.components.ChannelLogo
+import app.vraimo.ui.components.ConfirmDialog
+import app.vraimo.ui.components.DialogSummary
 import app.vraimo.ui.components.ErrorDialog
 import app.vraimo.ui.components.ErrorText
+import app.vraimo.ui.components.IconButtonV
 import app.vraimo.ui.components.LiveBadge
-import app.vraimo.ui.components.Notice
+import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.PlayButton
+import app.vraimo.ui.components.ProgrammeDialog
 import app.vraimo.ui.components.RecDot
+import app.vraimo.ui.components.RecordIcon
 import app.vraimo.ui.components.SectionTitle
+import app.vraimo.ui.components.TrackDialogMode
+import app.vraimo.ui.components.TrackPrefsDialog
 import app.vraimo.ui.components.VButton
+import app.vraimo.ui.components.VCard
+import app.vraimo.ui.components.ViewersPill
 import app.vraimo.ui.components.rememberNow
 import app.vraimo.ui.theme.LocalIsTv
+import app.vraimo.ui.theme.VColors
+import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
 
-/** Port of ChannelDetail.tsx. */
+/** Port of ChannelDetail.tsx (spec section 4). */
 @Composable
-fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (Int) -> Unit) {
+fun ChannelDetailScreen(
+    channelId: Int,
+    autoplay: Boolean,
+    onBack: () -> Unit,
+    onWatchRecording: (Int) -> Unit,
+) {
     val vm = vraimoViewModel { container, api -> ChannelDetailViewModel(channelId, container, api) }
     val channel by vm.channel.state.collectAsStateWithLifecycle()
     val epg by vm.epg.state.collectAsStateWithLifecycle()
-    val status by vm.status.state.collectAsStateWithLifecycle()
+    val audio by vm.audio.state.collectAsStateWithLifecycle()
+    val subtitles by vm.subtitles.state.collectAsStateWithLifecycle()
+    val s by vm.store.status.collectAsStateWithLifecycle()
     val tv = LocalIsTv.current
     val now = rememberNow()
 
     // Live TV holds the provider's only connection; release it when the app goes to the background.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.stopLive() }
 
-    val s = status.data
-    val recordingHere = s?.recordingActive == true && s.recordingChannelId == channelId
-    val recordingElsewhere = s?.recordingActive == true && !recordingHere
+    val status = s
+    val recordingActive = status?.recordingActive == true
+    val recordingHere = recordingActive && status?.recordingChannelId == channelId
+    val recordingElsewhere = recordingActive && !recordingHere
     val name = channel.data?.name ?: "Channel"
     val onNow = epg.data?.firstOrNull { it.isOn(now) }
-
     val playing = vm.live != null
+    val others = status?.live?.takeIf { playing && it.channelId == channelId }?.others ?: 0
+
+    // Tracks are per-channel server settings, known once the channel has been played.
+    val audioTracks = audio.data?.tracks.orEmpty()
+    val subTracks = subtitles.data?.tracks.orEmpty()
+    val hasTrackChoice = audioTracks.size > 1 || subTracks.isNotEmpty()
+    val needAudio = audioTracks.size > 1 && audio.data?.chosen == false
+    val needSubs = subTracks.isNotEmpty() && subtitles.data?.chosen == false
+
+    // CHD-03: opened from the guide, search or the live banner: start once the live status is known.
+    LaunchedEffect(status != null) {
+        if (!autoplay || vm.autoplayHandled || status == null) return@LaunchedEffect
+        vm.autoplayHandled = true
+        if (vm.store.myLive.value?.channelId != channelId && !status.recordingActive) vm.watchLive()
+    }
+    // CHD-17: ask once per visit when the channel has a choice and nothing is saved yet.
+    LaunchedEffect(needAudio, needSubs) {
+        if (vm.tracksPrompted || !(needAudio || needSubs)) return@LaunchedEffect
+        vm.tracksPrompted = true
+        // Never replace the settings dialog the user opened themselves.
+        if (vm.trackDialog == null) vm.trackDialog = TrackDialogMode.FirstTime
+    }
+    // CHD-11: the recording on this channel took over: continue in its player.
+    LaunchedEffect(vm.switchToRecording) {
+        vm.switchToRecording?.let {
+            vm.switchToRecording = null
+            onWatchRecording(it)
+        }
+    }
+
     var fullscreen by remember { mutableStateOf(false) }
     LaunchedEffect(playing) { if (!playing) fullscreen = false }
     val videoFullscreen = playing && (tv || fullscreen)
@@ -87,18 +141,25 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
     if (tv) BackHandler(playing) { vm.stopLive() }
 
     val playFocus = remember { FocusRequester() }
-    if (tv) AutoFocus(playFocus, enabled = !playing && !recordingHere)
+    if (tv) AutoFocus(playFocus, enabled = !playing && !recordingHere && !vm.stoppedByRecording)
+
+    val openSettings = { vm.trackDialog = TrackDialogMode.Settings }
+    val recordNow = { vm.recordNow(name) }
 
     if (videoFullscreen) {
-        PlayerSurface(
-            vm.controller,
-            Modifier.fillMaxSize(),
-            fullscreen = true,
-            onFullscreenChange = if (tv) null else { on -> fullscreen = on },
-            requestFocus = tv,
-        )
+        Box(Modifier.fillMaxSize()) {
+            PlayerSurface(
+                vm.controller,
+                Modifier.fillMaxSize(),
+                fullscreen = true,
+                onFullscreenChange = if (tv) null else { on -> fullscreen = on },
+                requestFocus = tv,
+            )
+            if (others > 0) ViewersPill(others, Modifier.align(Alignment.TopStart).padding(16.dp))
+        }
     } else {
         val playerSlot = @Composable {
+            val rec = status?.recording
             when {
                 playing -> PlayerSurface(
                     vm.controller,
@@ -106,10 +167,14 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                     fullscreen = false,
                     onFullscreenChange = { on -> fullscreen = on },
                 )
-                recordingHere && s.recording != null -> RecordingInfoCard(
-                    s.recording,
-                    onWatch = { onWatchRecording(s.recording.recordingId) },
-                    onStopped = { vm.status.refresh() },
+                vm.stoppedByRecording && recordingElsewhere && rec != null -> RecordingStartedNotice(
+                    rec,
+                    onWatch = { onWatchRecording(rec.recordingId) },
+                )
+                recordingHere && rec != null -> RecordingInfoCard(
+                    rec,
+                    onWatch = { onWatchRecording(rec.recordingId) },
+                    onStopped = { vm.store.refresh() },
                 )
                 else -> PlayerPreview {
                     ChannelLogo(
@@ -118,7 +183,7 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                         size = 160.dp,
                     )
                     PlayButton(
-                        onClick = vm::watchLive,
+                        onClick = { vm.watchLive() },
                         enabled = !recordingElsewhere,
                         loading = vm.startingLive,
                         contentDescription = "Watch $name live",
@@ -141,13 +206,7 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                 }
             }
         }
-        val recordNow = @Composable {
-            VButton(onClick = { vm.recordNow(name) }) {
-                RecDot(pulse = false)
-                Text("Record now")
-            }
-        }
-        val onRecord: (EpgProgramme) -> Unit = { vm.recordDefaults = programmeDefaults(it) }
+        val onSelect: (EpgProgramme) -> Unit = { vm.selectedProgramme = it }
 
         val padding = LocalScreenPadding.current
         val dir = LocalLayoutDirection.current
@@ -160,15 +219,27 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                     DetailHeader(name, onBack, leading = { channel.data?.let { ChannelLogo(it.logo) } })
                     channel.error?.let { ErrorText(it) }
                     playerSlot()
-                    recordNow()
-                    vm.notice?.let { Notice(it) }
+                    // Remote-friendly labelled buttons instead of the header icons.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasTrackChoice) {
+                            VButton(onClick = openSettings) {
+                                Icon(VIcons.Tune, null)
+                                Text("Audio & subtitles")
+                            }
+                        }
+                        VButton(onClick = recordNow, enabled = !recordingActive) {
+                            RecDot(pulse = false)
+                            Text("Record")
+                        }
+                    }
+                    if (recordingActive) Muted("A recording is in progress", style = VType.Small)
                 }
                 LazyColumn(
                     Modifier.weight(0.55f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "head") { SectionTitle("Programme guide") }
-                    guideItems(epg, now, onRecord)
+                    guideItems(epg, now, onSelect)
                 }
             }
         } else {
@@ -185,11 +256,20 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                         name,
                         onBack,
                         leading = { channel.data?.let { ChannelLogo(it.logo) } },
-                        action = recordNow,
+                        action = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (hasTrackChoice) {
+                                    IconButtonV(VIcons.Tune, "Audio & subtitles", openSettings, style = BtnStyle.Ghost)
+                                }
+                                VButton(onClick = recordNow, style = BtnStyle.Ghost, enabled = !recordingActive) {
+                                    RecordIcon(if (recordingActive) "Record (a recording is in progress)" else "Record")
+                                }
+                            }
+                        },
                     )
                     channel.error?.let { ErrorText(it) }
                     playerSlot()
-                    vm.notice?.let { Notice(it) }
+                    if (others > 0) ViewersPill(others)
                 }
                 LazyColumn(
                     Modifier.fillMaxSize(),
@@ -202,7 +282,7 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "head") { SectionTitle("Programme guide", Modifier.padding(top = 8.dp)) }
-                    guideItems(epg, now, onRecord)
+                    guideItems(epg, now, onSelect)
                 }
             }
         }
@@ -213,7 +293,57 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
             title = "Live TV unavailable",
             message = message,
             onClose = { vm.liveError = null },
-            onRetry = if (recordingElsewhere) null else vm::watchLive,
+            onRetry = if (recordingActive) null else ({ vm.watchLive() }),
+        )
+    }
+
+    vm.busy?.let { info ->
+        ConfirmDialog(
+            title = "Take over live TV?",
+            confirmLabel = "Take over",
+            confirmStyle = BtnStyle.Primary,
+            onDismiss = { vm.busy = null },
+            onConfirm = {
+                vm.busy = null
+                vm.watchLive(takeover = true)
+            },
+        ) {
+            DialogSummary(info.channelName, small = "Being watched on ${plural(info.viewers, "other device")}")
+            Muted(
+                "Only one channel can be streamed at a time. Watching $name stops ${info.channelName} for " +
+                    if (info.viewers == 1) "the other viewer." else "the other viewers.",
+            )
+        }
+    }
+
+    vm.trackDialog?.let { mode ->
+        val firstTime = mode == TrackDialogMode.FirstTime
+        val offerAudio = if (firstTime) needAudio else audioTracks.size > 1
+        val offerSubs = if (firstTime) needSubs else subTracks.isNotEmpty()
+        if (offerAudio || offerSubs) {
+            TrackPrefsDialog(
+                channelName = name,
+                mode = mode,
+                audio = if (offerAudio) audioTracks to (audio.data?.selected ?: 0) else null,
+                subtitles = if (offerSubs) subTracks to subtitles.data?.selected else null,
+                recordingHere = recordingHere,
+                onSave = vm::saveTracks,
+                onClose = { vm.trackDialog = null },
+            )
+        }
+    }
+
+    vm.selectedProgramme?.let { p ->
+        ProgrammeDialog(
+            channelName = name,
+            channelLogo = channel.data?.logo,
+            programme = p,
+            recordingActive = recordingActive,
+            onRecord = {
+                vm.recordDefaults = programmeDefaults(p)
+                vm.selectedProgramme = null
+            },
+            onClose = { vm.selectedProgramme = null },
         )
     }
 
@@ -222,21 +352,46 @@ fun ChannelDetailScreen(channelId: Int, onBack: () -> Unit, onWatchRecording: (I
             channel = ChannelRef(channelId, name),
             defaults = defaults,
             onClose = { vm.recordDefaults = null },
-            onSaved = { saved ->
-                vm.recordDefaults = null
-                vm.notice = "Scheduled \"${saved.title}\"."
-            },
+            onSaved = { vm.recordDefaults = null },
         )
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.guideItems(
+/** CHD-11: live TV here was stopped because a recording started on another channel. */
+@Composable
+private fun RecordingStartedNotice(rec: ActiveRecording, onWatch: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    VCard(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RecDot()
+                Text("RECORDING STARTED", color = VColors.Danger, style = VType.Small.merge(VType.Strong))
+            }
+            val on = if (rec.channelName.isNotEmpty() && rec.channelName != rec.title) " on ${rec.channelName}" else ""
+            Text("Live TV stopped so ${rec.title}$on can be recorded.", textAlign = TextAlign.Center)
+            Muted(
+                "Only one channel can be streamed at a time. Live TV is available again when the recording ends.",
+                style = VType.Small,
+            )
+            VButton("Watch recording", onWatch, style = BtnStyle.Primary, focusRequester = focus)
+        }
+    }
+    if (LocalIsTv.current) AutoFocus(focus)
+}
+
+private fun LazyListScope.guideItems(
     epg: ResState<List<EpgProgramme>>,
     now: java.time.Instant,
-    onRecord: (EpgProgramme) -> Unit,
+    onSelect: (EpgProgramme) -> Unit,
 ) {
     if (epg.loading && epg.data == null) item(key = "loading") { CenterMessage("Loading guide…") }
     epg.error?.let { item(key = "error") { ErrorText(it) } }
     if (epg.data?.isEmpty() == true) item(key = "empty") { CenterMessage("No guide data for this channel.") }
-    epg.data?.takeIf { it.isNotEmpty() }?.let { epgItems(it, now, onRecord) }
+    epg.data?.takeIf { it.isNotEmpty() }?.let { epgItems(it, now, onSelect) }
 }
+
+fun plural(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"

@@ -37,6 +37,15 @@ object VIcons {
     val Fullscreen = stroked("fullscreen", "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5")
     val Minus = stroked("minus", "M5 12h14")
     val Plus = stroked("plus", "M12 5v14M5 12h14")
+    val Chevron = stroked("chevron", "M9 6l6 6-6 6")
+    val Close = stroked("close", "M6 6l12 12M18 6L6 18")
+    /** Ring of the Record button; the red dot is drawn on top (RecordIcon). */
+    val RecordRing = stroked("record", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z")
+    /** Audio & subtitles settings (sliders). */
+    val Tune = stroked("tune", "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4")
+    val Viewers = stroked("viewers", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18 14a6 6 0 0 1 4 5.6V21")
+    val Star = stroked("star", "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z")
+    val StarFilled = filled("star-filled", "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z")
 
     /** Fallback when a channel has no logo (.channel-logo background in styles.css). */
     val TvFallback = stroked(

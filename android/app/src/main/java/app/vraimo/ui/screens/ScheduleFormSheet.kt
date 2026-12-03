@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.vraimo.data.ChannelRef
+import app.vraimo.data.LiveInfo
 import app.vraimo.data.Schedule
 import app.vraimo.data.ScheduleDefaults
 import app.vraimo.data.ScheduleInput
@@ -45,6 +46,11 @@ import app.vraimo.data.formatTime
 import app.vraimo.data.toInstant
 import app.vraimo.data.userMessage
 import app.vraimo.ui.common.LocalApi
+import app.vraimo.ui.common.liveStatusStore
+import app.vraimo.ui.common.rememberToast
+import app.vraimo.ui.components.BtnStyle
+import app.vraimo.ui.components.ConfirmDialog
+import app.vraimo.ui.components.DialogSummary
 import app.vraimo.ui.components.AutoFocus
 import app.vraimo.ui.components.ErrorText
 import app.vraimo.ui.components.FullScreenSheet
@@ -66,6 +72,8 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 private val DURATION_PRESETS = listOf(30, 60, 90, 120)
+// A schedule starting within this window starts right away and takes the stream from live viewers.
+private const val STARTS_NOW_SECONDS = 60L
 
 private fun Instant.toLocalMinute(): LocalDateTime =
     LocalDateTime.ofInstant(this, ZoneId.systemDefault()).truncatedTo(ChronoUnit.MINUTES)
@@ -81,16 +89,24 @@ class ScheduleFormState(private val channel: ChannelRef, private val schedule: S
     var saving by mutableStateOf(false)
         private set
 
-    suspend fun submit(api: VraimoApi): Schedule? {
+    /** The input to save, or null (with [error] set) when a field is invalid (spec SF-04). */
+    fun validInput(): ScheduleInput? {
         val minutes = duration.trim().toIntOrNull()
         if (minutes == null || minutes < 1 || minutes > 1440) {
             error = "Duration must be 1–1440 minutes"
             return null
         }
+        error = null
+        return ScheduleInput(channel.id, title.trim(), start.toInstant().toString(), minutes)
+    }
+
+    /** Starts within a minute: needs the single provider connection right away. */
+    fun startsNow(): Boolean = start.toInstant() <= Instant.now().plusSeconds(STARTS_NOW_SECONDS)
+
+    suspend fun save(api: VraimoApi, input: ScheduleInput): Schedule? {
         saving = true
         error = null
         return try {
-            val input = ScheduleInput(channel.id, title.trim(), start.toInstant().toString(), minutes)
             if (schedule != null) api.updateSchedule(schedule.id, input) else api.createSchedule(input)
         } catch (e: Exception) {
             error = e.userMessage()
@@ -113,7 +129,18 @@ fun ScheduleFormSheet(
     val api = LocalApi.current
     val tv = LocalIsTv.current
     val form = remember { ScheduleFormState(channel, schedule, defaults) }
+    val toast = rememberToast()
+    val store = liveStatusStore()
     val scope = rememberCoroutineScope()
+    // Recording now would stop live TV for these viewers: ask first (spec SF-06).
+    var pending by remember { mutableStateOf<Pair<ScheduleInput, LiveInfo>?>(null) }
+
+    suspend fun save(input: ScheduleInput) {
+        form.save(api, input)?.let { saved ->
+            toast(if (schedule != null) "Schedule saved" else "Scheduled \"${saved.title}\"")
+            onSaved(saved)
+        }
+    }
     val firstFocus = remember { FocusRequester() }
 
     FullScreenSheet(
@@ -121,7 +148,19 @@ fun ScheduleFormSheet(
         onCancel = onClose,
         saveLabel = if (form.saving) "Saving…" else "Save",
         saveEnabled = !form.saving,
-        onSave = { scope.launch { form.submit(api)?.let(onSaved) } },
+        onSave = {
+            scope.launch {
+                val input = form.validInput() ?: return@launch
+                if (form.startsNow()) {
+                    val live = store.reload()?.live
+                    if (live != null && live.viewers > 0) {
+                        pending = input to live
+                        return@launch
+                    }
+                }
+                save(input)
+            }
+        },
     ) {
         Column(
             Modifier
@@ -185,6 +224,25 @@ fun ScheduleFormSheet(
     }
     // On phones nothing is focused, so the keyboard stays hidden until the user taps a field.
     if (tv) AutoFocus(firstFocus)
+
+    pending?.let { (input, live) ->
+        ConfirmDialog(
+            title = "Start recording?",
+            confirmLabel = "Record",
+            confirmStyle = BtnStyle.Primary,
+            onDismiss = { pending = null },
+            onConfirm = {
+                pending = null
+                save(input)
+            },
+        ) {
+            DialogSummary(live.channelName, small = "Being watched on ${plural(live.viewers, "device")}")
+            Muted(
+                "Only one channel can be streamed at a time. Recording ${channel.name} now stops live TV for " +
+                    if (live.viewers == 1) "that viewer." else "those viewers.",
+            )
+        }
+    }
 }
 
 @Composable

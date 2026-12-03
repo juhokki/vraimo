@@ -32,6 +32,7 @@ import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.common.RecordingsViewModel
 import app.vraimo.ui.common.ResState
 import app.vraimo.ui.common.SchedulesViewModel
+import app.vraimo.ui.common.rememberToast
 import app.vraimo.ui.common.vraimoViewModel
 import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.CenterMessage
@@ -74,6 +75,7 @@ fun SchedulesScreen() {
     val state by vm.schedules.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Schedule?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
+    val toast = rememberToast()
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -118,6 +120,7 @@ fun SchedulesScreen() {
             onDismiss = { removing = null },
             onConfirm = {
                 vm.api.deleteSchedule(s.id)
+                toast(if (stopping) "Recording stopped" else "Schedule deleted")
                 removing = null
                 vm.schedules.reload()
             },
@@ -140,6 +143,7 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
     val vm = vraimoViewModel { _, api -> RecordingsViewModel(api) }
     val state by vm.recordings.state.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf<Recording?>(null) }
+    val toast = rememberToast()
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -172,6 +176,7 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
             onDismiss = { deleting = null },
             onConfirm = {
                 vm.api.deleteRecording(r.id)
+                toast("Recording deleted")
                 deleting = null
                 vm.recordings.reload()
             },

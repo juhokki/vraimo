@@ -86,6 +86,8 @@ fun ConfirmDialog(
     confirmLabel: String,
     onDismiss: () -> Unit,
     onConfirm: suspend () -> Unit,
+    /** Destructive actions (default) use the red button; others, like taking over live TV, the primary one. */
+    confirmStyle: BtnStyle = BtnStyle.DangerSolid,
     body: @Composable ColumnScope.() -> Unit,
 ) {
     var busy by remember { mutableStateOf(false) }
@@ -112,7 +114,7 @@ fun ConfirmDialog(
                         }
                     }
                 },
-                style = BtnStyle.DangerSolid,
+                style = confirmStyle,
                 enabled = !busy,
             )
         }
@@ -156,39 +158,6 @@ fun ErrorDialog(title: String, message: String, onClose: () -> Unit, onRetry: ((
                     style = BtnStyle.Primary,
                     focusRequester = focus,
                 )
-            }
-        }
-    }
-    AutoFocus(focus)
-}
-
-/** D-pad friendly replacement for <select>. */
-@Composable
-fun <T> SelectDialog(
-    title: String,
-    options: List<T>,
-    selected: T,
-    label: (T) -> String,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val focus = remember { FocusRequester() }
-    VDialog(onDismiss = onDismiss) {
-        Text(title, style = VType.DialogTitle)
-        LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(options) { option ->
-                val isSelected = option == selected
-                VButton(
-                    onClick = {
-                        onSelect(option)
-                        onDismiss()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = if (isSelected) BtnStyle.Primary else BtnStyle.Ghost,
-                    focusRequester = if (isSelected) focus else null,
-                ) {
-                    Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                }
             }
         }
     }

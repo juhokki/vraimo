@@ -11,7 +11,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.vraimo.AppContainer
 import app.vraimo.VraimoApp
+import app.vraimo.data.ApiError
+import app.vraimo.data.LiveInfo
+import app.vraimo.data.EpgProgramme
 import app.vraimo.data.ScheduleDefaults
+import app.vraimo.data.TrackChoice
+import app.vraimo.ui.components.TrackDialogMode
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import app.vraimo.data.json
 import app.vraimo.data.StreamSession
 import app.vraimo.data.VraimoApi
 import app.vraimo.data.userMessage
@@ -37,19 +45,77 @@ inline fun <reified VM : ViewModel> vraimoViewModel(
     return viewModel(key = key) { create(container, api) }
 }
 
-/** Channels.tsx */
-class ChannelsViewModel(private val api: VraimoApi) : ViewModel() {
-    val category = MutableStateFlow("")
-    val search = MutableStateFlow("")
+/** Category list section a category was picked from (spec CH-01, CH-08). */
+enum class CategorySection { Favorites, All }
+
+/** Channels.tsx: categories with favorites, and the programme guide of the selected category. */
+class ChannelsViewModel(private val container: AppContainer, private val api: VraimoApi) : ViewModel() {
+    val categories = Resource(viewModelScope) { api.categories() }
+    val favorites = Resource(viewModelScope) { api.favoriteCategories() }
+
+    /** Selected category; null = none (small screens show the category list). */
+    val category = MutableStateFlow<String?>(null)
+    /** Where the selected category was picked, so returning scrolls to that entry. */
+    var section by mutableStateOf(CategorySection.Favorites)
+
+    val channels = Resource(viewModelScope) { category.value?.let { api.channels(it) } }
+    val epg = EpgLoader(viewModelScope, api)
+
+    /** Local copy of the favorites so toggling is instant (CH-04); null until the server answered. */
+    var favIds by mutableStateOf<Set<String>?>(null)
+        private set
+    var favError by mutableStateOf<String?>(null)
+        private set
     var refreshing by mutableStateOf(false)
         private set
 
-    val categories = Resource(viewModelScope) { api.categories() }
-    val channels = Resource(viewModelScope) { api.channels(category.value.ifEmpty { null }) }
-    val nowNext = NowNextLoader(viewModelScope, api)
+    var favoritesOpen by mutableStateOf(container.device.favoritesOpen)
+        private set
+    var allOpen by mutableStateOf(container.device.allCategoriesOpen)
+        private set
 
     init {
         viewModelScope.launch { category.drop(1).collect { channels.reload() } }
+        viewModelScope.launch {
+            favorites.state.collect { state -> state.data?.let { favIds = it.toSet() } }
+        }
+    }
+
+    fun select(id: String, from: CategorySection) {
+        section = from
+        category.value = id
+    }
+
+    fun clearSelection() {
+        category.value = null
+    }
+
+    fun toggleSection(which: CategorySection) {
+        when (which) {
+            CategorySection.Favorites -> {
+                favoritesOpen = !favoritesOpen
+                container.device.favoritesOpen = favoritesOpen
+            }
+            CategorySection.All -> {
+                allOpen = !allOpen
+                container.device.allCategoriesOpen = allOpen
+            }
+        }
+    }
+
+    fun toggleFavorite(id: String) {
+        val current = favIds ?: emptySet()
+        val wasFavorite = id in current
+        favIds = if (wasFavorite) current - id else current + id
+        favError = null
+        viewModelScope.launch {
+            try {
+                if (wasFavorite) api.removeFavoriteCategory(id) else api.addFavoriteCategory(id)
+            } catch (e: Exception) {
+                favIds = favIds?.let { if (wasFavorite) it + id else it - id }
+                favError = "Could not update favorites: ${e.userMessage()}"
+            }
+        }
     }
 
     fun refresh() {
@@ -67,15 +133,23 @@ class ChannelsViewModel(private val api: VraimoApi) : ViewModel() {
     }
 }
 
+/** Reason the server gives when a recording takes the provider connection (server live.ts RECORDING_STARTED). */
+const val RECORDING_STARTED = "Stopped: a recording started"
+
+/** Reasons the server gives when the shared stream restarts with other tracks; players rejoin. */
+val TRACKS_CHANGED = setOf("Audio track changed", "Subtitles changed")
+
 /** ChannelDetail.tsx */
 class ChannelDetailViewModel(
     val channelId: Int,
     private val container: AppContainer,
     private val api: VraimoApi,
 ) : ViewModel() {
+    val store = container.liveStatus(api)
     val channel = Resource(viewModelScope) { api.channel(channelId) }
     val epg = Resource(viewModelScope) { api.epg(channelId) }
-    val status = Resource(viewModelScope, 10_000) { api.liveStatus() }
+    val audio = Resource(viewModelScope) { api.channelAudio(channelId) }
+    val subtitles = Resource(viewModelScope) { api.channelSubtitles(channelId) }
     val controller = PlaybackController(container.app, container.http, viewModelScope)
 
     var live by mutableStateOf<StreamSession?>(null)
@@ -84,43 +158,127 @@ class ChannelDetailViewModel(
     var startingLive by mutableStateOf(false)
         private set
     var recordDefaults by mutableStateOf<ScheduleDefaults?>(null)
-    var notice by mutableStateOf<String?>(null)
+    /** Another device is watching another channel: ask before taking over (spec CHD-05). */
+    var busy by mutableStateOf<LiveInfo?>(null)
+    /** Live TV here was stopped by a recording on another channel: show a notice, not an error (CHD-11). */
+    var stoppedByRecording by mutableStateOf(false)
+        private set
+    /** Same-channel takeover: the screen opens this recording's player (CHD-11). */
+    var switchToRecording by mutableStateOf<Int?>(null)
+    var selectedProgramme by mutableStateOf<EpgProgramme?>(null)
+    var trackDialog by mutableStateOf<TrackDialogMode?>(null)
+    /** Autoplay runs once per visit, not again after returning to this screen (CHD-03). */
+    var autoplayHandled = false
+    /** The first-time track question is asked once per visit (CHD-17). */
+    var tracksPrompted = false
+
+    /** This device's last viewer id; sent as "replaces" so it never blocks itself (CHD-04). */
+    private var lastViewerId: String? = null
 
     init {
         controller.onFatal = { _, message ->
-            live = null
-            liveError = message
-            status.refresh()
+            live?.let { lastViewerId = it.sessionId }
+            endLive()
+            when (message) {
+                // Someone changed the channel's tracks and the server restarted the stream: rejoin silently.
+                in TRACKS_CHANGED -> {
+                    audio.refresh()
+                    subtitles.refresh()
+                    watchLive()
+                }
+                RECORDING_STARTED -> followRecording()
+                else -> {
+                    liveError = message
+                    store.refresh()
+                }
+            }
+        }
+        // The takeover notice is about that recording only: clear it when the recording ends.
+        viewModelScope.launch {
+            store.status.map { it?.recordingActive == true }.distinctUntilChanged().collect { active ->
+                if (!active) stoppedByRecording = false
+            }
         }
     }
 
-    fun watchLive() {
+    fun watchLive(takeover: Boolean = false) {
         if (startingLive) return
         startingLive = true
         liveError = null
         viewModelScope.launch {
             try {
-                val session = api.startLive(channelId)
+                val session = api.startLive(channelId, takeover, replaces = live?.sessionId ?: lastViewerId)
+                lastViewerId = null
+                stoppedByRecording = false
                 live = session
+                store.myLive.value = MyLive(session.sessionId, channelId)
                 controller.play(api.resolve(session.playlistUrl), null)
+                // The server learns the channel's tracks from the stream.
+                audio.refresh()
+                subtitles.refresh()
+            } catch (e: ApiError) {
+                val details = e.details
+                if (e.status == 409 && e.code == "live_busy" && details != null) {
+                    busy = json.decodeFromJsonElement(LiveInfo.serializer(), details)
+                } else {
+                    liveError = e.userMessage()
+                }
             } catch (e: Exception) {
                 liveError = e.userMessage()
             } finally {
                 startingLive = false
+                store.refresh()
             }
         }
+    }
+
+    /** A recording took the connection: same channel → its player; another channel → the notice. */
+    private fun followRecording() {
+        viewModelScope.launch {
+            val rec = store.reload()?.recording
+            if (rec != null && rec.channelId == channelId) {
+                container.toasts.show("Recording \"${rec.title}\" started — switched to the recording")
+                switchToRecording = rec.recordingId
+            } else {
+                stoppedByRecording = true
+            }
+        }
+    }
+
+    private fun endLive() {
+        live = null
+        if (store.myLive.value?.channelId == channelId) store.myLive.value = null
     }
 
     /** Ends the live session (screen left, app backgrounded or player closed on TV). */
     fun stopLive() {
         val session = live ?: return
-        live = null
+        lastViewerId = session.sessionId
+        endLive()
         controller.stop()
         container.appScope.launch { runCatching { api.stopLive(session.sessionId) } }
     }
 
     fun recordNow(name: String) {
         recordDefaults = ScheduleDefaults(name, Instant.now(), 60)
+    }
+
+    /** Saves the Audio & subtitles choice (one request); throws to keep the dialog open with the error. */
+    suspend fun saveTracks(choice: TrackChoice) {
+        val audioChanged = choice.audio != null && choice.audio != audio.state.value.data?.selected
+        val subsChanged = choice.subtitlesOffered && choice.subtitles != subtitles.state.value.data?.selected
+        api.setChannelTracks(channelId, choice)
+        audio.reload()
+        subtitles.reload()
+        trackDialog = null
+        container.toasts.show("Audio and subtitle preferences saved")
+        // The server restarted the shared stream only if something differs from what is playing; follow it.
+        if (live != null && (audioChanged || subsChanged)) {
+            live?.let { lastViewerId = it.sessionId }
+            controller.stop()
+            endLive()
+            watchLive()
+        }
     }
 
     override fun onCleared() {
@@ -139,7 +297,9 @@ class RecordingsViewModel(val api: VraimoApi) : ViewModel() {
     val recordings = Resource(viewModelScope, 10_000) { api.recordings() }
 }
 
+// Automatic restarts in a row (spec PLY-07); the count resets once a session has played this far past its start.
 private const val MAX_AUTO_RESTARTS = 3
+private const val RESTART_RESET_SECONDS = 10.0
 private const val SAVE_INTERVAL_MS = 3_000L
 private const val END_MARGIN_MS = 10_000L
 
@@ -161,6 +321,8 @@ class RecordingPlayerViewModel(
         private set
     private var position = 0.0
     private var restarts = 0
+    /** Where the current playback session started. */
+    private var startedFrom = 0.0
 
     init {
         controller.onFatal = { status, message ->
@@ -190,7 +352,10 @@ class RecordingPlayerViewModel(
         viewModelScope.launch {
             while (true) {
                 delay(SAVE_INTERVAL_MS)
-                if (session != null && controller.player.isPlaying) persistPosition(viewModelScope)
+                if (session != null && controller.player.isPlaying) {
+                    persistPosition(viewModelScope)
+                    if (controller.positionSeconds - startedFrom >= RESTART_RESET_SECONDS) restarts = 0
+                }
             }
         }
     }
@@ -203,6 +368,7 @@ class RecordingPlayerViewModel(
         stopped = false
         resumeAt = null
         position = from
+        startedFrom = from
         viewModelScope.launch {
             try {
                 val s = api.playRecording(recordingId)

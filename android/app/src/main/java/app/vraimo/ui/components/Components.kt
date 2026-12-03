@@ -391,19 +391,6 @@ fun CenterMessage(text: String, modifier: Modifier = Modifier) =
         modifier = modifier.fillMaxWidth().padding(vertical = 24.dp),
     )
 
-/** .notice */
-@Composable
-fun Notice(text: String, modifier: Modifier = Modifier) =
-    Text(
-        text,
-        color = VColors.Ok,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(VShapes.Radius)
-            .background(VColors.Surface2)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    )
-
 /** .play-button */
 @Composable
 fun PlayButton(onClick: () -> Unit, enabled: Boolean, loading: Boolean, contentDescription: String, focusRequester: FocusRequester? = null) {
