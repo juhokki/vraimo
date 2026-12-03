@@ -53,7 +53,7 @@ export default function ProgrammeDialog({ channel, programme: p, openChannelFrom
         <div className="dialog-body">
           <span className="muted small programme-when">
             {longDay.format(new Date(p.start))} · {formatTime(p.start)} – {formatTime(p.end)}
-            {isNow && <span className="badge badge-recording">Now</span>}
+            {isNow && <span className="badge badge-now">Now</span>}
           </span>
           {isNow && (
             <div className="progress" aria-hidden="true">

@@ -9,6 +9,8 @@ import ProgrammeDialog from "./ProgrammeDialog";
 import ScheduleForm from "./ScheduleForm";
 
 const PAGE_SIZE = 100;
+/** Below this height (no rows rendered yet) the loading overlay uses the whole visible grid. */
+const MIN_OVERLAY_PX = 80;
 const PX_PER_MIN = 4;
 const SLOT_MIN = 30;
 const MIN_SPAN_MIN = 6 * 60;
@@ -103,7 +105,8 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
   const showLoading = loading || epgLoading;
 
   // The overlay covers exactly the visible programme area: below the time header, right of the
-  // channel column and inside the scrollbars, so its content is centred on the timeline.
+  // channel column, inside the scrollbars and no lower than the last row (a short list doesn't fill
+  // the grid), so its content is centred on the visible channels.
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
     const grid = scrollRef.current;
@@ -111,21 +114,29 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
     const measure = () => {
       const head = grid.querySelector<HTMLElement>(".epg-head");
       const corner = grid.querySelector<HTMLElement>(".epg-corner");
-      if (!head || !corner) return;
+      const inner = grid.querySelector<HTMLElement>(".epg-grid-inner");
+      if (!head || !corner || !inner) return;
       const w = wrap.getBoundingClientRect();
       const g = grid.getBoundingClientRect();
+      const top = head.getBoundingClientRect().bottom;
       const viewRight = g.left + grid.clientLeft + grid.clientWidth;
       const viewBottom = g.top + grid.clientTop + grid.clientHeight;
+      const rowsBottom = inner.getBoundingClientRect().bottom;
+      // No rows yet (channels still loading): use the whole visible area.
+      const bottom = rowsBottom - top >= MIN_OVERLAY_PX ? Math.min(viewBottom, rowsBottom) : viewBottom;
       setTrackArea({
-        top: head.getBoundingClientRect().bottom - w.top,
+        top: top - w.top,
         left: corner.getBoundingClientRect().right - w.left,
         right: w.right - viewRight,
-        bottom: w.bottom - viewBottom,
+        bottom: w.bottom - bottom,
       });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(grid);
+    // Rows appearing or going (new channel list, next page) move the last row's edge.
+    const inner = grid.querySelector<HTMLElement>(".epg-grid-inner");
+    if (inner) ro.observe(inner);
     return () => ro.disconnect();
   }, [showLoading]);
 

@@ -32,7 +32,7 @@ export default function EpgList({ programmes, onSelect }: Props) {
               <span className="epg-main">
                 <span className="epg-time">
                   {formatTime(p.start)} – {formatTime(p.end)}
-                  {isNow && <span className="badge badge-recording">Now</span>}
+                  {isNow && <span className="badge badge-now">Now</span>}
                 </span>
                 <strong className="epg-title">{p.title}</strong>
                 {p.description && <span className="epg-desc muted small">{p.description}</span>}

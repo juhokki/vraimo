@@ -300,6 +300,12 @@ select:focus,
   background: var(--danger);
 }
 
+/* "Now" on the programme currently airing */
+.badge-now {
+  color: var(--primary-text);
+  background: var(--primary);
+}
+
 .badge-completed {
   color: var(--ok);
 }
