@@ -89,7 +89,11 @@ export async function finalizeRecording(
     error: ok ? null : finalError,
   });
   if (recording.scheduleId != null) {
-    schedules.setStatus(recording.scheduleId, scheduleStatus ?? (ok ? "completed" : "failed"), finalError);
+    const status = scheduleStatus ?? (ok ? "completed" : "failed");
+    // A completed schedule has done its job (the recording is listed under Recordings); failed and
+    // cancelled ones stay so their outcome can be seen.
+    if (status === "completed") schedules.remove(recording.scheduleId);
+    else schedules.setStatus(recording.scheduleId, status, finalError);
   }
   recLog(
     recording.id,

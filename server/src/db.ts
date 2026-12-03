@@ -117,8 +117,9 @@ for (const table of ["channel_audio", "channel_subtitles"]) {
 // Older versions kept the last stream error on successful recordings.
 db.exec(`
   UPDATE recordings SET error = NULL WHERE status = 'completed' AND error IS NOT NULL;
-  UPDATE schedules SET error = NULL WHERE status = 'completed' AND error IS NOT NULL;
 `);
+// Completed schedules are removed when their recording finishes; older versions kept them.
+db.exec("DELETE FROM schedules WHERE status = 'completed'");
 
 const now = () => new Date().toISOString();
 

@@ -3,3 +3,8 @@ dist/
 data/
 recordings/
 config.json
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/**/build/
+android/local.properties

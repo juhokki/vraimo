@@ -3,7 +3,7 @@ import { channelAudio, channelSubtitles } from "./db.js";
 import { burnInVideoArgs, videoEncoder } from "./encoder.js";
 import { HlsSession, playlistUrl } from "./hls.js";
 import { isRecording } from "./scheduler.js";
-import { createTrackParser, resolveAudioIndex, resolveSubtitleIndex } from "./tracks.js";
+import { createTrackParser, resolveAudioIndex, resolveSubtitleIndex, type ParsedTracks } from "./tracks.js";
 import { streamUrl } from "./xtream.js";
 
 // Players reload the live playlist every few seconds; a viewer silent for this long has left.
@@ -88,16 +88,32 @@ export async function startLive(
  * Starts ffmpeg for a channel with its selected audio and subtitle tracks and makes it the current session.
  * With subtitles on, the video is re-encoded with them drawn in (GPU when available); otherwise it is copied.
  * `onCreated` runs before waiting for the first playlist (so the starting viewer is counted right away).
+ *
+ * Tracks are chosen from the list seen when the channel was last watched; the stream reports its current
+ * list as it starts. If that list resolves the saved choice to other tracks (a track went away or the
+ * order changed), the session is opened once more with the right tracks, also when ffmpeg failed because
+ * a chosen subtitle stream no longer exists.
  */
 async function openSession<T>(
   channel: { id: number; name: string },
   viewers: Current["viewers"],
   onCreated: (entry: Current) => T,
+  retry = true,
 ): Promise<{ entry: Current; result: T }> {
+  const initialViewers = new Map(viewers);
   const audioIndex = resolveAudioIndex(channel.id);
   const subtitleIndex = resolveSubtitleIndex(channel.id);
   const videoArgs = subtitleIndex === null ? undefined : burnInVideoArgs(subtitleIndex, await videoEncoder());
-  const parseTracks = createTrackParser();
+  const parser = createTrackParser();
+  const learnTracks = (tracks: ParsedTracks) => {
+    channelAudio.saveTracks(channel.id, tracks.audio);
+    channelSubtitles.saveTracks(channel.id, tracks.subtitles);
+  };
+  /** Why this session's tracks no longer match the saved choice, or null if they still do. */
+  const tracksChanged = () =>
+    resolveSubtitleIndex(channel.id) !== subtitleIndex ? SUBTITLES_CHANGED : resolveAudioIndex(channel.id) !== audioIndex ? AUDIO_CHANGED : null;
+  const reopen = () => openSession(channel, initialViewers, onCreated, false);
+  let started = false;
   const session = new HlsSession(
     "live",
     [
@@ -117,10 +133,12 @@ async function openSession<T>(
       videoArgs,
       // The live stream is the only connection to the provider, so learn the channel's tracks from it.
       onStderr: (chunk) => {
-        const tracks = parseTracks(chunk);
+        const tracks = parser.push(chunk);
         if (!tracks) return;
-        channelAudio.saveTracks(channel.id, tracks.audio);
-        channelSubtitles.saveTracks(channel.id, tracks.subtitles);
+        learnTracks(tracks);
+        // Normally known before the first playlist (handled below); this covers a slower report.
+        const reason = tracksChanged();
+        if (started && reason) void restartLiveMedia(channel.id, reason).catch((err) => console.error("[live] restart failed:", err));
       },
     },
   );
@@ -131,10 +149,25 @@ async function openSession<T>(
   try {
     await session.waitForPlaylist();
   } catch (err) {
+    // ffmpeg has exited, so all of its output has been read.
+    const tracks = parser.finish();
+    if (tracks) learnTracks(tracks);
     if (current === entry) current = null;
     await session.stop("Failed to start live stream");
+    if (retry && tracksChanged()) {
+      console.log(`[live] channel ${channel.id}: tracks changed since last watched; starting again`);
+      return reopen();
+    }
     throw err;
   }
+  const reason = tracksChanged();
+  if (retry && reason && current === entry) {
+    console.log(`[live] channel ${channel.id}: tracks changed since last watched; restarting`);
+    current = null;
+    await session.stop(reason);
+    return reopen();
+  }
+  started = true;
   return { entry, result };
 }
 

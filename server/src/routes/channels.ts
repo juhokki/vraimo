@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { BURNABLE_SUBTITLE_CODECS, resolveAudioIndex, resolveSubtitleIndex } from "../tracks.js";
+import { audioChosen, BURNABLE_SUBTITLE_CODECS, resolveAudioIndex, resolveSubtitleIndex, subtitlesChosen } from "../tracks.js";
 import { channelAudio, channelSubtitles } from "../db.js";
 import { HttpError } from "../http.js";
 import { AUDIO_CHANGED, restartLiveMedia, SUBTITLES_CHANGED } from "../live.js";
@@ -48,7 +48,7 @@ router.get("/channels/:id", async (req, res) => {
 router.get("/channels/:id/audio", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const saved = channelAudio.get(id);
-  res.json({ tracks: saved?.tracks ?? null, selected: resolveAudioIndex(id), chosen: saved?.chosen ?? false });
+  res.json({ tracks: saved?.tracks ?? null, selected: resolveAudioIndex(id), chosen: audioChosen(id) });
 });
 
 // The selection is per channel and shared: it applies to live TV (restarted for everyone) and to new recordings.
@@ -67,7 +67,7 @@ const burnable = (id: number) => channelSubtitles.get(id)?.tracks?.filter((t) =>
 
 router.get("/channels/:id/subtitles", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
-  res.json({ tracks: burnable(id), selected: resolveSubtitleIndex(id), chosen: channelSubtitles.get(id)?.chosen ?? false });
+  res.json({ tracks: burnable(id), selected: resolveSubtitleIndex(id), chosen: subtitlesChosen(id) });
 });
 
 // Like audio, per channel and shared: subtitles are burned into the live picture for everyone watching.
