@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vraimo — your IPTV, on every screen</title>
+<meta name="description" content="Vraimo is a self-hosted IPTV server with web and Android clients. Watch live TV, browse the programme guide and record streams reliably.">
+<meta name="theme-color" content="#0e0e10">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%2318181b'/%3E%3Cpath d='M200 92l56 56 56-56' fill='none' stroke='%23adadb8' stroke-width='24' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='80' y='148' width='352' height='256' rx='48' fill='%230e0e10' stroke='%23efeff1' stroke-width='24'/%3E%3Ccircle cx='256' cy='276' r='64' fill='%239147ff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0e0e10;
+    --surface: #18181b;
+    --surface-2: #26262c;
+    --border: #2f2f35;
+    --text: #efeff1;
+    --muted: #adadb8;
+    --primary: #9147ff;
+    --primary-hover: #772ce8;
+    --danger: #eb0400;
+    --warn: #ffb31a;
+    --ok: #00c48c;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 17px;
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+
+  a { color: inherit; }
+
+  h1, h2, h3, p { margin: 0; }
+
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- Nav ---------- */
+  .nav {
+    position: sticky; top: 0; z-index: 10;
+    backdrop-filter: blur(12px);
+    background: rgb(14 14 16 / 0.72);
+    border-bottom: 1px solid rgb(47 47 53 / 0.6);
+  }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; text-decoration: none; letter-spacing: -0.01em; }
+  .brand svg { width: 32px; height: 32px; }
+  .nav-links { display: flex; gap: 28px; align-items: center; }
+  .nav-links a { color: var(--muted); text-decoration: none; font-size: 15px; transition: color .15s; }
+  .nav-links a:hover { color: var(--text); }
+  @media (max-width: 720px) { .nav-links a:not(.btn) { display: none; } }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 12px 22px; border-radius: 999px;
+    font-weight: 650; font-size: 16px; text-decoration: none;
+    transition: transform .15s, background .15s, box-shadow .15s, border-color .15s;
+  }
+  .btn svg { width: 18px; height: 18px; }
+  .btn-primary {
+    background: var(--primary); color: #fff;
+    box-shadow: 0 8px 32px -8px rgb(145 71 255 / 0.7);
+  }
+  .btn-primary:hover { background: var(--primary-hover); transform: translateY(-2px); box-shadow: 0 12px 40px -8px rgb(145 71 255 / 0.9); }
+  .btn-ghost { border: 1px solid var(--border); color: var(--text); background: rgb(24 24 27 / 0.6); }
+  .btn-ghost:hover { border-color: var(--primary); transform: translateY(-2px); }
+  .nav .btn { padding: 8px 16px; font-size: 14px; }
+
+  /* ---------- Hero ---------- */
+  .hero { position: relative; padding: 96px 0 72px; text-align: center; isolation: isolate; }
+  .glow {
+    position: absolute; z-index: -1; border-radius: 50%; filter: blur(90px); opacity: .55;
+    animation: drift 14s ease-in-out infinite alternate;
+  }
+  .glow.a { width: 520px; height: 520px; background: var(--primary); top: -180px; left: calc(50% - 520px); }
+  .glow.b { width: 420px; height: 420px; background: #4b1fa8; top: -60px; left: calc(50% + 40px); animation-delay: -7s; }
+  @keyframes drift { to { transform: translate(60px, 40px) scale(1.15); } }
+
+  .grid-bg {
+    position: absolute; inset: 0; z-index: -1;
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 70%);
+  }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 14px; border-radius: 999px;
+    border: 1px solid rgb(145 71 255 / 0.45); background: rgb(145 71 255 / 0.12);
+    color: #c9a8ff; font-size: 14px; font-weight: 600;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+
+  .hero h1 {
+    margin: 24px auto 20px; max-width: 880px;
+    font-size: clamp(42px, 7vw, 80px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 850;
+  }
+  .grad {
+    background: linear-gradient(100deg, #fff 0%, #c9a8ff 35%, var(--primary) 60%, #c9a8ff 85%, #fff 100%);
+    background-size: 200% auto;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: shine 6s linear infinite;
+  }
+  @keyframes shine { to { background-position: -200% center; } }
+
+  .hero .lead { max-width: 640px; margin: 0 auto; color: var(--muted); font-size: clamp(17px, 2vw, 20px); }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 36px; }
+
+  /* ---------- Mock app ---------- */
+  .mock {
+    margin: 72px auto 0; max-width: 980px; text-align: left;
+    border-radius: 18px; border: 1px solid var(--border); background: var(--surface);
+    box-shadow: 0 40px 120px -30px rgb(145 71 255 / 0.55), 0 0 0 1px rgb(145 71 255 / 0.12);
+    overflow: hidden;
+    transform: perspective(1600px) rotateX(8deg);
+    transition: transform .6s ease;
+  }
+  .mock:hover { transform: perspective(1600px) rotateX(0deg); }
+  .mock-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .mock-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--surface-2); }
+  .mock-bar span { margin-left: 12px; font-size: 13px; color: var(--muted); }
+  .banner {
+    display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    background: linear-gradient(90deg, rgb(235 4 0 / 0.18), rgb(235 4 0 / 0.04));
+    border-bottom: 1px solid var(--border); font-size: 14px;
+  }
+  .rec { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: pulse 1.4s ease-in-out infinite; flex: none; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(235 4 0 / 0.7); } 50% { box-shadow: 0 0 0 7px rgb(235 4 0 / 0); } }
+  .banner b { font-weight: 650; }
+  .banner .small-btn { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text); white-space: nowrap; }
+
+  .mock-body { display: grid; grid-template-columns: 190px 1fr; min-height: 340px; }
+  .cats { border-right: 1px solid var(--border); padding: 14px 10px; font-size: 14px; }
+  .cats h4 { margin: 4px 8px 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .cats div { padding: 7px 10px; border-radius: 6px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cats div.on { background: rgb(145 71 255 / 0.18); color: var(--text); }
+  .cats div.on::before { content: "★ "; color: var(--warn); }
+
+  .epg { position: relative; overflow: hidden; }
+  .times { display: grid; grid-template-columns: 120px repeat(4, 1fr); font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+  .times span { padding: 8px 10px; }
+  .row { display: grid; grid-template-columns: 120px 1fr; border-bottom: 1px solid var(--border); height: 58px; }
+  .ch { display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; border-right: 1px solid var(--border); }
+  .logo { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; flex: none; }
+  .progs { display: flex; gap: 3px; padding: 4px 3px; }
+  .prog { background: var(--surface-2); border-radius: 6px; padding: 6px 9px; font-size: 12px; overflow: hidden; white-space: nowrap; position: relative; }
+  .prog b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .prog small { color: var(--muted); }
+  .prog.now { background: rgb(145 71 255 / 0.22); outline: 1px solid rgb(145 71 255 / 0.5); }
+  .prog.now::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: var(--p, 50%); background: var(--primary); }
+  .prog.recording { outline: 1px solid rgb(235 4 0 / 0.6); }
+  .prog.recording b::before { content: "● "; color: var(--danger); }
+  .nowline {
+    position: absolute; top: 0; bottom: 0; left: calc(120px + 18%); width: 2px; background: var(--primary);
+    box-shadow: 0 0 12px var(--primary); animation: tick 18s linear infinite alternate;
+  }
+  .nowline::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--primary); }
+  @keyframes tick { to { left: calc(120px + 26%); } }
+
+  @media (max-width: 720px) {
+    .mock-body { grid-template-columns: 1fr; }
+    .cats { display: none; }
+    .mock { transform: none; }
+  }
+
+  /* ---------- Sections ---------- */
+  section { padding: 96px 0; }
+  .eyebrow { color: var(--primary); font-weight: 700; font-size: 14px; letter-spacing: .12em; text-transform: uppercase; }
+  .section-head { max-width: 680px; margin-bottom: 48px; }
+  .section-head h2 { margin: 12px 0 14px; font-size: clamp(32px, 4.5vw, 48px); line-height: 1.08; letter-spacing: -0.03em; font-weight: 800; }
+  .section-head p { color: var(--muted); font-size: 18px; }
+  .center { text-align: center; margin-left: auto; margin-right: auto; }
+
+  /* Features */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .features { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .features { grid-template-columns: 1fr; } }
+  .card {
+    position: relative; padding: 28px; border-radius: 16px;
+    background: linear-gradient(180deg, var(--surface), rgb(24 24 27 / 0.4));
+    border: 1px solid var(--border);
+    transition: transform .25s, border-color .25s, box-shadow .25s;
+    overflow: hidden;
+  }
+  .card::before {
+    content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .3s;
+    background: radial-gradient(400px circle at var(--mx, 50%) var(--my, 0%), rgb(145 71 255 / 0.16), transparent 60%);
+  }
+  .card:hover { transform: translateY(-4px); border-color: rgb(145 71 255 / 0.5); box-shadow: 0 20px 50px -20px rgb(145 71 255 / 0.5); }
+  .card:hover::before { opacity: 1; }
+  .card > * { position: relative; }
+  .icon {
+    width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 20px;
+    background: rgb(145 71 255 / 0.15); color: #c9a8ff; border: 1px solid rgb(145 71 255 / 0.3);
+  }
+  .icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .card h3 { font-size: 19px; margin-bottom: 8px; letter-spacing: -0.01em; }
+  .card p { color: var(--muted); font-size: 15.5px; }
+  .card.wide { grid-column: span 2; }
+  @media (max-width: 600px) { .card.wide { grid-column: auto; } }
+
+  /* Stats strip */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--surface); padding: 28px 24px; text-align: center; }
+  .stat b { display: block; font-size: 40px; font-weight: 850; letter-spacing: -0.03em; }
+  .stat b.c { background: linear-gradient(180deg, #fff, #b48bff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stat span { color: var(--muted); font-size: 14px; }
+
+  /* Platforms */
+  .platforms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .platforms { grid-template-columns: 1fr; } }
+  .platform { padding: 32px; border-radius: 16px; border: 1px solid var(--border); background: var(--surface); }
+  .platform .device { height: 120px; display: grid; place-items: center; margin-bottom: 24px; }
+  .platform h3 { font-size: 21px; margin-bottom: 8px; }
+  .platform p { color: var(--muted); font-size: 15.5px; }
+  .tag { display: inline-block; margin-top: 16px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; background: var(--surface-2); color: var(--muted); }
+
+  .dev { border: 3px solid #3a3a42; background: var(--bg); border-radius: 10px; position: relative; overflow: hidden; }
+  .dev::after { content: ""; position: absolute; inset: 0; background: linear-gradient(135deg, rgb(145 71 255 / 0.35), transparent 60%); }
+  .dev.browser { width: 170px; height: 108px; border-top-width: 14px; }
+  .dev.phone { width: 58px; height: 112px; border-radius: 14px; }
+  .dev.tv { width: 180px; height: 102px; border-radius: 6px; }
+  .tv-stand { width: 60px; height: 6px; margin: 4px auto 0; background: #3a3a42; border-radius: 3px; }
+  .dev .playdot { position: absolute; z-index: 1; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 24px var(--primary); }
+
+  /* Quick start */
+  .split { display: grid; grid-template-columns: 1fr 1.1fr; gap: 56px; align-items: center; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .steps { list-style: none; padding: 0; margin: 28px 0 0; counter-reset: s; }
+  .steps li { counter-increment: s; display: flex; gap: 16px; margin-bottom: 18px; color: var(--muted); }
+  .steps li::before {
+    content: counter(s); flex: none; width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center; font-weight: 750; font-size: 14px;
+    background: var(--primary); color: #fff;
+  }
+  .steps strong { color: var(--text); }
+  .term { border-radius: 14px; border: 1px solid var(--border); background: #0a0a0c; overflow: hidden; box-shadow: 0 30px 80px -30px rgb(145 71 255 / 0.45); }
+  .term-bar { display: flex; gap: 7px; padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .term-bar i { width: 11px; height: 11px; border-radius: 50%; }
+  .term-bar i:nth-child(1) { background: #ff5f57; } .term-bar i:nth-child(2) { background: #febc2e; } .term-bar i:nth-child(3) { background: #28c840; }
+  .term pre { margin: 0; padding: 22px; font: 14.5px/1.75 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; }
+  .term .p { color: var(--primary); user-select: none; }
+  .term .c { color: #6b6b75; }
+  .term .o { color: var(--ok); }
+
+  /* CTA band */
+  .band {
+    position: relative; overflow: hidden; text-align: center; padding: 72px 32px; border-radius: 24px;
+    background: radial-gradient(ellipse at top, #5b23c2 0%, #2a1060 45%, var(--surface) 100%);
+    border: 1px solid rgb(145 71 255 / 0.4);
+  }
+  .band h2 { font-size: clamp(30px, 4.5vw, 46px); letter-spacing: -0.03em; line-height: 1.1; font-weight: 800; }
+  .band p { color: #d6c4ff; margin: 14px auto 0; max-width: 540px; }
+  .band .btn-primary { background: #fff; color: #2a1060; box-shadow: 0 10px 40px -10px rgb(255 255 255 / 0.5); }
+  .band .btn-primary:hover { background: #efe6ff; }
+
+  footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  footer a { color: var(--muted); text-decoration: none; }
+  footer a:hover { color: var(--text); }
+
+  /* Reveal on scroll */
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s ease; }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512">
+    <rect width="512" height="512" rx="112" fill="#18181b"/>
+    <path d="M200 92l56 56 56-56" fill="none" stroke="#adadb8" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="80" y="148" width="352" height="256" rx="48" fill="#0e0e10" stroke="#efeff1" stroke-width="24"/>
+    <circle cx="256" cy="276" r="64" fill="#9147ff"/>
+  </symbol>
+  <symbol id="gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
+  <symbol id="dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></symbol>
+</svg>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="#"><svg><use href="#logo"/></svg>Vraimo</a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#platforms">Platforms</a>
+      <a href="#start">Get started</a>
+      <a class="btn btn-ghost" href="https://github.com/juhokki/vraimo"><svg><use href="#gh"/></svg>GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="grid-bg"></div>
+  <div class="glow a"></div>
+  <div class="glow b"></div>
+  <div class="wrap">
+    <span class="pill"><span class="dot"></span>Version 0.2.0 is out</span>
+    <h1>Your IPTV.<br><span class="grad">Every screen.</span></h1>
+    <p class="lead">Vraimo is a self-hosted IPTV server. Watch live TV in the browser, on your phone or on the big screen, browse the full programme guide, and record shows you can count on.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#start">Get started</a>
+      <a class="btn btn-ghost" href="https://github.com/juhokki/vraimo/releases/latest"><svg><use href="#dl"/></svg>Download for Android</a>
+    </div>
+
+    <div class="mock" aria-hidden="true">
+      <div class="mock-bar"><i></i><i></i><i></i><span>vraimo · Channels</span></div>
+      <div class="banner"><span class="rec"></span><span>Recording <b>Evening Football Live</b> · Sport 1</span><span class="small-btn">Watch recording</span></div>
+      <div class="mock-body">
+        <div class="cats">
+          <h4>Favorites</h4>
+          <div class="on">Sports</div>
+          <div>News</div>
+          <div>Movies</div>
+          <h4 style="margin-top:16px">All categories</h4>
+          <div>Documentaries</div>
+          <div>Kids</div>
+          <div>Music</div>
+        </div>
+        <div class="epg">
+          <div class="times"><span></span><span>Thu 4 Dec 20:00</span><span>20:30</span><span>21:00</span><span>21:30</span></div>
+          <div class="row">
+            <div class="ch"><span class="logo" style="background:#9147ff">S1</span>Sport 1</div>
+            <div class="progs">
+              <div class="prog now recording" style="flex:3;--p:42%"><b>Evening Football Live</b><small>19:45 – 21:30</small></div>
+              <div class="prog" style="flex:1"><b>Highlights</b><small>21:30 – 22:00</small></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="ch"><span class="logo" style="background:#00a07a">N</span>News 24</div>
+            <div class="progs">
+              <div class="prog now" style="flex:1;--p:70%"><b>World Tonight</b><small>20:00 – 20:30</small></div>
+              <div class="prog" style="flex:1"><b>Business Hour</b><small>20:30 – 21:00</small></div>
+              <div class="prog" style="flex:2"><b>The Debate</b><small>21:00 – 22:00</small></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="ch"><span class="logo" style="background:#d9534f">M</span>Movies+</div>
+            <div class="progs">
+              <div class="prog now" style="flex:2.6;--p:25%"><b>The Long Night</b><small>19:50 – 21:20</small></div>
+              <div class="prog" style="flex:1.4"><b>Short Film Club</b><small>21:20 – 22:00</small></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="ch"><span class="logo" style="background:#e08a00">D</span>Discover</div>
+            <div class="progs">
+              <div class="prog now" style="flex:2;--p:55%"><b>Deep Oceans</b><small>19:30 – 20:30</small></div>
+              <div class="prog" style="flex:2"><b>Wild Mountains</b><small>20:30 – 21:30</small></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="ch"><span class="logo" style="background:#3b7ddd">K</span>Kids TV</div>
+            <div class="progs">
+              <div class="prog now" style="flex:1.2;--p:80%"><b>Space Pals</b><small>19:40 – 20:15</small></div>
+              <div class="prog" style="flex:2.8"><b>Family Movie Night</b><small>20:15 – 22:00</small></div>
+            </div>
+          </div>
+          <div class="nowline"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <div class="eyebrow">Highlights</div>
+      <h2>Built for watching and for recording</h2>
+      <p>One server talks to your IPTV provider, and every device in the house connects to it.</p>
+    </div>
+
+    <div class="features">
+      <div class="card wide reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></div>
+        <h3>Recordings you can count on</h3>
+        <p>Schedule a recording from the guide in two taps. If the stream drops, ffmpeg restarts and keeps writing to the same file until the scheduled end. Watch a recording while it is still being made, and finished recordings are prepared for playback in the browser automatically.</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16"/></svg></div>
+        <h3>Full programme guide</h3>
+        <p>A scrolling grid of up to 48 hours with a live "now" line, progress bars and one tap to jump back to now.</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>
+        <h3>Hand off between devices</h3>
+        <p>See when live TV is playing on another device, join it, or take over with a single confirmation.</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14v6m-3-3h6"/></svg></div>
+        <h3>Audio and subtitles</h3>
+        <p>Pick the audio track and subtitles for each channel once. Vraimo remembers your choice on every device and uses it for recordings too.</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9Z"/></svg></div>
+        <h3>Favorites everywhere</h3>
+        <p>Star the categories you watch most. Favorites are stored on the server, so they follow you to every screen.</p>
+      </div>
+      <div class="card wide reveal">
+        <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+        <h3>Self-hosted, on your terms</h3>
+        <p>Runs on Node.js with ffmpeg on any always-on machine at home. Connect your Xtream provider, run it as a systemd service, and keep your recordings on your own disks.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap reveal">
+    <div class="stats">
+      <div class="stat"><b class="c">3</b><span>clients: web, mobile and TV</span></div>
+      <div class="stat"><b class="c">48 h</b><span>of programme guide</span></div>
+      <div class="stat"><b class="c">24 h</b><span>maximum recording length</span></div>
+      <div class="stat"><b class="c">0</b><span>cloud services needed</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="platforms">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <div class="eyebrow">Platforms</div>
+      <h2>Pick up any screen and press play</h2>
+      <p>Every client does the same things, with a layout made for its screen.</p>
+    </div>
+    <div class="platforms">
+      <div class="platform reveal">
+        <div class="device"><div class="dev browser"><span class="playdot"></span></div></div>
+        <h3>Web</h3>
+        <p>Served by the Vraimo server itself. Works in any modern browser on desktop and mobile, and installs as an app.</p>
+        <span class="tag">Any browser</span>
+      </div>
+      <div class="platform reveal">
+        <div class="device"><div class="dev phone"><span class="playdot"></span></div></div>
+        <h3>Android</h3>
+        <p>A native app for phones and tablets, with the guide, live TV and recordings in your pocket.</p>
+        <span class="tag">Android 14+</span>
+      </div>
+      <div class="platform reveal">
+        <div class="device"><div><div class="dev tv"><span class="playdot"></span></div><div class="tv-stand"></div></div></div>
+        <h3>Android TV</h3>
+        <p>The same app with its own interface for Android TV and Google TV, built for the remote's D-pad.</p>
+        <span class="tag">Android TV · Google TV</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap split">
+    <div class="reveal">
+      <div class="eyebrow">Get started</div>
+      <div class="section-head" style="margin-bottom:0">
+        <h2>Up and running in minutes</h2>
+        <p>You need Node.js 22 or newer and ffmpeg.</p>
+      </div>
+      <ol class="steps">
+        <li><span><strong>Clone and configure.</strong> Copy the config template and add your provider details.</span></li>
+        <li><span><strong>Build and start.</strong> The server hosts the web app and the API on one port.</span></li>
+        <li><span><strong>Connect your devices.</strong> Open the address in a browser, or install the Android app and enter it on first launch.</span></li>
+      </ol>
+    </div>
+    <div class="term reveal">
+      <div class="term-bar"><i></i><i></i><i></i></div>
+<pre><span class="p">$ </span>git clone https://github.com/juhokki/vraimo.git
+<span class="p">$ </span>cd vraimo
+<span class="p">$ </span>cp config.template.json config.json  <span class="c"># then edit</span>
+<span class="p">$ </span>npm install
+<span class="p">$ </span>npm run build
+<span class="p">$ </span>npm start
+<span class="o">✓ Vraimo listening on http://localhost:8080</span></pre>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="band reveal">
+      <h2>Bring your channels home.</h2>
+      <p>Vraimo is open source. Download the latest release or browse the code on GitHub.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/juhokki/vraimo/releases/latest"><svg><use href="#dl"/></svg>Latest release</a>
+        <a class="btn btn-ghost" href="https://github.com/juhokki/vraimo"><svg><use href="#gh"/></svg>View on GitHub</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#" style="font-size:16px"><svg style="width:24px;height:24px"><use href="#logo"/></svg>Vraimo</a>
+    <div style="display:flex;gap:24px">
+      <a href="https://github.com/juhokki/vraimo#readme">Documentation</a>
+      <a href="client-spec.html">Client spec</a>
+      <a href="https://github.com/juhokki/vraimo/releases">Releases</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // Reveal sections as they scroll into view
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+    }
+  }, { threshold: 0.15 });
+  document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+
+  // Spotlight that follows the pointer on feature cards
+  document.querySelectorAll('.card').forEach((card) => {
+    card.addEventListener('pointermove', (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      card.style.setProperty('--my', `${e.clientY - r.top}px`);
+    });
+  });
+</script>
+</body>
+</html>
