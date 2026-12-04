@@ -40,6 +40,8 @@ fun PlayerSurface(
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     keepScreenOn = true
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    // After a failure the last frame stays behind the notice (spec CHD-13).
+                    setKeepContentOnPlayerReset(true)
                     setShowNextButton(false)
                     setShowPreviousButton(false)
                     player = controller.player

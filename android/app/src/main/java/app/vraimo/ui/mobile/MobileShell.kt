@@ -35,9 +35,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.vraimo.ui.LocalChromeHidden
 import androidx.compose.ui.graphics.vector.ImageVector
-import app.vraimo.ui.ChannelRoute
 import app.vraimo.ui.LocalScreenPadding
-import app.vraimo.ui.components.ChannelSearchOverlay
 import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
@@ -57,7 +55,6 @@ fun MobileShell() {
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
     PollLiveStatus(liveStatusStore())
-    var searchOpen by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(
         LocalChromeHidden provides chromeHidden,
@@ -82,25 +79,12 @@ fun MobileShell() {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(VColors.Border))
                     Row(Modifier.fillMaxWidth().height(60.dp)) {
                         Tab.entries.forEach { tab ->
-                            // Search opens over the current page (spec section 2), before Settings.
-                            if (tab == Tab.Settings) {
-                                NavItem("Search", VIcons.Search, selected = searchOpen, role = Role.Button) { searchOpen = true }
-                            }
                             NavItem(tab.label, tab.icon, selected = tab == current) { nav.openTab(tab) }
                         }
                     }
                 }
             }
         }
-    }
-    if (searchOpen) {
-        ChannelSearchOverlay(
-            onOpenChannel = {
-                searchOpen = false
-                nav.navigate(ChannelRoute(it, autoplay = true))
-            },
-            onClose = { searchOpen = false },
-        )
     }
 }
 

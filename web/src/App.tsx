@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router";
 import ChannelSearch from "./components/ChannelSearch";
 import StatusBanner from "./components/StatusBanner";
@@ -6,6 +6,7 @@ import { LiveStatusProvider } from "./liveStatus";
 import Channels from "./pages/Channels";
 import Recordings from "./pages/Recordings";
 import Schedules from "./pages/Schedules";
+import SearchResults from "./pages/SearchResults";
 import { ToastProvider } from "./toast";
 
 const ChannelDetail = lazy(() => import("./pages/ChannelDetail"));
@@ -20,7 +21,6 @@ const tabs = [
 const SEARCH_ICON = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4";
 
 export default function App() {
-  const [searchOpen, setSearchOpen] = useState(false);
   return (
     <LiveStatusProvider>
       <ToastProvider>
@@ -39,16 +39,16 @@ export default function App() {
                   <span>{t.label}</span>
                 </NavLink>
               ))}
-              <button type="button" className="nav-tab mobile-search-tab" onClick={() => setSearchOpen(true)}>
+              {/* Small screens: Search is a page of its own (large screens use the field in the top bar). */}
+              <NavLink to="/search" className="nav-tab mobile-search-tab">
                 <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <path d={SEARCH_ICON} />
                 </svg>
                 <span>Search</span>
-              </button>
+              </NavLink>
             </div>
             <ChannelSearch variant="dropdown" />
           </nav>
-          {searchOpen && <ChannelSearch variant="overlay" onClose={() => setSearchOpen(false)} />}
           <StatusBanner />
           <main className="main">
             <Suspense
@@ -63,6 +63,8 @@ export default function App() {
                 <Route path="/" element={<Navigate to="/channels" replace />} />
                 <Route path="/channels" element={<Channels />} />
                 <Route path="/channels/:id" element={<ChannelDetail />} />
+                <Route path="/search" element={<ChannelSearch variant="page" />} />
+                <Route path="/search/results" element={<SearchResults />} />
                 <Route path="/schedules" element={<Schedules />} />
                 <Route path="/recordings" element={<Recordings />} />
                 <Route path="/recordings/:id" element={<RecordingPlayer />} />

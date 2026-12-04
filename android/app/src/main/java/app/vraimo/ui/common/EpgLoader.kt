@@ -13,58 +13,50 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val BATCH = 50
-private const val DEBOUNCE_MS = 300L
 private const val CHECK_MS = 60_000L
 private const val STALE_MS = 15 * 60_000L
 
 /**
- * Port of web/src/useChannelEpg.ts: full guide data, loaded only for rows that become visible, in
- * batches of at most 50 channels, and loaded again after 15 minutes (spec CH-14).
- * Must be used from the main thread (viewModelScope).
+ * Port of web/src/useChannelEpg.ts: full guide data for a whole channel list (a category or search
+ * results), requested as soon as the list arrives, in batches of at most 50 channels in list order,
+ * and loaded again after 15 minutes (spec CH-14). Must be used from the main thread (viewModelScope).
  */
 class EpgLoader(private val scope: CoroutineScope, private val api: VraimoApi) {
     private val _data = MutableStateFlow<Map<Int, List<EpgProgramme>>>(emptyMap())
     val data: StateFlow<Map<Int, List<EpgProgramme>>> = _data.asStateFlow()
 
-    /** Visible rows are waiting for their first data. */
+    /** The first batch of the current list (its top rows) hasn't arrived yet. */
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-    private val requested = mutableSetOf<Int>()
-    private val pending = linkedSetOf<Int>()
-    private val firstLoads = mutableSetOf<Int>()
     private val loadedAt = mutableMapOf<Int, Long>()
-    private var timer: Job? = null
+    private var ids: List<Int> = emptyList()
+    private var job: Job? = null
 
     init {
         scope.launch {
             while (true) {
                 delay(CHECK_MS)
-                val cutoff = System.currentTimeMillis() - STALE_MS
-                enqueue(loadedAt.filterValues { it <= cutoff }.keys.toList())
+                if (job?.isActive != true) job = scope.launch { fetch(ids, first = false) }
             }
         }
     }
 
-    fun onVisible(ids: Collection<Int>) = enqueue(ids.filter { it !in requested })
-
-    private fun enqueue(ids: Collection<Int>) {
-        if (ids.isEmpty()) return
-        requested += ids
-        pending += ids
-        firstLoads += ids.filter { it !in _data.value }
-        _loading.value = firstLoads.isNotEmpty()
-        timer?.cancel()
-        timer = scope.launch {
-            delay(DEBOUNCE_MS)
-            scope.launch { flush() }
-        }
+    /** Loads the guide for [channelIds], dropping batches still waiting for the previous list. */
+    fun load(channelIds: List<Int>) {
+        if (channelIds == ids && job?.isActive == true) return
+        ids = channelIds
+        job?.cancel()
+        job = scope.launch { fetch(channelIds, first = true) }
     }
 
-    private suspend fun flush() {
-        val ids = pending.toList()
-        pending.clear()
-        for (chunk in ids.chunked(BATCH)) {
+    private suspend fun fetch(wanted: List<Int>, first: Boolean) {
+        val cutoff = System.currentTimeMillis() - STALE_MS
+        val due = wanted.filter { (loadedAt[it] ?: 0L) <= cutoff }
+        // Cleared once the first batch (the top rows) is back.
+        if (first) _loading.value = due.isNotEmpty()
+        // A cancelled run (new list) leaves the loading flag to the run that replaced it.
+        due.chunked(BATCH).forEach { chunk ->
             try {
                 val result = api.epgBatch(chunk)
                 val now = System.currentTimeMillis()
@@ -73,12 +65,9 @@ class EpgLoader(private val scope: CoroutineScope, private val api: VraimoApi) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Visible again later = asked again.
-                requested -= chunk.toSet()
-            } finally {
-                firstLoads -= chunk.toSet()
-                _loading.value = firstLoads.isNotEmpty()
+                // Not marked as loaded: asked again on the next refresh check.
             }
+            if (first) _loading.value = false
         }
     }
 }

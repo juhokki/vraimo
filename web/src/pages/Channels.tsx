@@ -304,7 +304,7 @@ export default function Channels() {
         {categoryId && channels.data && channels.data.length > 0 && (
           <EpgGrid
             channels={channels.data}
-            from={location.search}
+            from={`/channels${location.search}`}
             loading={channels.loading}
           />
         )}

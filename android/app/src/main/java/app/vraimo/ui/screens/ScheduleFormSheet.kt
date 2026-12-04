@@ -3,15 +3,12 @@ package app.vraimo.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -32,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.vraimo.data.ChannelRef
@@ -54,16 +50,14 @@ import app.vraimo.ui.components.DialogSummary
 import app.vraimo.ui.components.AutoFocus
 import app.vraimo.ui.components.ErrorText
 import app.vraimo.ui.components.FullScreenSheet
-import app.vraimo.ui.components.IconButtonV
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.VButton
-import app.vraimo.ui.components.VChip
-import app.vraimo.ui.components.VTextField
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VType
 import kotlinx.coroutines.launch
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -71,7 +65,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
-private val DURATION_PRESETS = listOf(30, 60, 90, 120)
+private const val MAX_MINUTES = 1440L
 // A schedule starting within this window starts right away and takes the stream from live viewers.
 private const val STARTS_NOW_SECONDS = 60L
 
@@ -82,22 +76,34 @@ private fun LocalDateTime.toInstant(): Instant = atZone(ZoneId.systemDefault()).
 
 /** Form state + submit logic of ScheduleForm.tsx. */
 class ScheduleFormState(private val channel: ChannelRef, private val schedule: Schedule?, defaults: ScheduleDefaults?) {
-    var title by mutableStateOf(schedule?.title ?: defaults?.title ?: channel.name)
-    var start by mutableStateOf((schedule?.startTime?.toInstant() ?: defaults?.start ?: Instant.now()).toLocalMinute())
-    var duration by mutableStateOf((schedule?.durationMinutes ?: defaults?.durationMinutes ?: 60).toString())
+    /** Read-only: the programme title, the schedule's title, or the channel name for a manual recording. */
+    val title: String = schedule?.title ?: defaults?.title ?: channel.name
+    private val initialStart = schedule?.startTime?.toInstant() ?: defaults?.start ?: Instant.now()
+    var start by mutableStateOf(initialStart.toLocalMinute())
+        private set
+    var end by mutableStateOf(
+        initialStart.plusSeconds(60L * (schedule?.durationMinutes ?: defaults?.durationMinutes ?: 60)).toLocalMinute(),
+    )
     var error by mutableStateOf<String?>(null)
     var saving by mutableStateOf(false)
         private set
 
+    /** Moving the start moves the end with it, so the recording keeps its length. */
+    fun changeStart(value: LocalDateTime) {
+        end = end.plus(Duration.between(start, value))
+        start = value
+    }
+
     /** The input to save, or null (with [error] set) when a field is invalid (spec SF-04). */
     fun validInput(): ScheduleInput? {
-        val minutes = duration.trim().toIntOrNull()
-        if (minutes == null || minutes < 1 || minutes > 1440) {
-            error = "Duration must be 1–1440 minutes"
-            return null
+        val minutes = Duration.between(start, end).toMinutes()
+        error = when {
+            minutes < 1 -> "End must be after start"
+            minutes > MAX_MINUTES -> "Recording can be at most 24 hours"
+            else -> null
         }
-        error = null
-        return ScheduleInput(channel.id, title.trim(), start.toInstant().toString(), minutes)
+        if (error != null) return null
+        return ScheduleInput(channel.id, title.trim(), start.toInstant().toString(), minutes.toInt())
     }
 
     /** Starts within a minute: needs the single provider connection right away. */
@@ -127,7 +133,6 @@ fun ScheduleFormSheet(
     onSaved: (Schedule) -> Unit,
 ) {
     val api = LocalApi.current
-    val tv = LocalIsTv.current
     val form = remember { ScheduleFormState(channel, schedule, defaults) }
     val toast = rememberToast()
     val store = liveStatusStore()
@@ -141,13 +146,15 @@ fun ScheduleFormSheet(
             onSaved(saved)
         }
     }
-    val firstFocus = remember { FocusRequester() }
+    // Save is focused first, so OK saves the suggested times at once.
+    val saveFocus = remember { FocusRequester() }
 
     FullScreenSheet(
         title = if (schedule != null) "Edit schedule" else "Record",
         onCancel = onClose,
         saveLabel = if (form.saving) "Saving…" else "Save",
         saveEnabled = !form.saving,
+        saveFocus = saveFocus,
         onSave = {
             scope.launch {
                 val input = form.validInput() ?: return@launch
@@ -171,59 +178,25 @@ fun ScheduleFormSheet(
                 .widthIn(max = 640.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Muted(channel.name, maxLines = 1)
+            // Title and channel are shown, not edited.
+            if (form.title == channel.name) DialogSummary(channel.name) else DialogSummary(form.title, channel.name)
 
-            Field("Title") {
-                VTextField(
-                    form.title,
-                    { form.title = it },
-                    Modifier.fillMaxWidth(),
-                    placeholder = channel.name,
-                    accept = { it.length <= 200 },
+            Field("Start") {
+                DateTimePicker(
+                    value = form.start,
+                    onChange = form::changeStart,
+                    onNow = { form.changeStart(Instant.now().toLocalMinute()) },
                 )
             }
 
-            Field("Start") {
-                if (tv) {
-                    TvStartPicker(form, firstFocus)
-                } else {
-                    PhoneStartPicker(form)
-                }
-            }
-
-            Field("Duration (minutes)") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (tv) {
-                        IconButtonV(VIcons.Minus, "5 minutes less", {
-                            form.duration = ((form.duration.toIntOrNull() ?: 60) - 5).coerceIn(1, 1440).toString()
-                        })
-                    }
-                    VTextField(
-                        form.duration,
-                        { form.duration = it },
-                        Modifier.weight(1f),
-                        accept = { v -> v.all { it.isDigit() } && v.length <= 4 },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    if (tv) {
-                        IconButtonV(VIcons.Plus, "5 minutes more", {
-                            form.duration = ((form.duration.toIntOrNull() ?: 60) + 5).coerceIn(1, 1440).toString()
-                        })
-                    }
-                }
-            }
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DURATION_PRESETS.forEach { m ->
-                    VChip("$m min", selected = form.duration.toIntOrNull() == m) { form.duration = m.toString() }
-                }
+            Field("End") {
+                DateTimePicker(value = form.end, onChange = { form.end = it })
             }
 
             form.error?.let { ErrorText(it) }
         }
     }
-    // On phones nothing is focused, so the keyboard stays hidden until the user taps a field.
-    if (tv) AutoFocus(firstFocus)
+    AutoFocus(saveFocus)
 
     pending?.let { (input, live) ->
         ConfirmDialog(
@@ -253,24 +226,30 @@ private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** A local date and time, to the minute: pickers on phones, steppers on TV. [onNow] adds a "Now" button. */
+@Composable
+private fun DateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)? = null) {
+    if (LocalIsTv.current) TvDateTimePicker(value, onChange, onNow) else PhoneDateTimePicker(value, onChange, onNow)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PhoneStartPicker(form: ScheduleFormState) {
+private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)?) {
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    val start = form.start.toInstant()
+    val instant = value.toInstant()
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        VButton(formatDate(start), { pickDate = true }, Modifier.weight(1f))
-        VButton(formatTime(start), { pickTime = true }, Modifier.weight(0.6f))
-        VButton("Now", { form.start = Instant.now().toLocalMinute() })
+        VButton(formatDate(instant), { pickDate = true }, Modifier.weight(1f))
+        VButton(formatTime(instant), { pickTime = true }, Modifier.weight(0.6f))
+        if (onNow != null) VButton("Now", onNow)
     }
 
     if (pickDate) {
         // DatePicker works in UTC midnights.
         val state = rememberDatePickerState(
-            initialSelectedDateMillis = form.start.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedDateMillis = value.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
         )
         DatePickerDialog(
             onDismissRequest = { pickDate = false },
@@ -278,7 +257,7 @@ private fun PhoneStartPicker(form: ScheduleFormState) {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let {
                         val date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                        form.start = LocalDateTime.of(date, form.start.toLocalTime())
+                        onChange(LocalDateTime.of(date, value.toLocalTime()))
                     }
                     pickDate = false
                 }) { Text("OK") }
@@ -288,12 +267,12 @@ private fun PhoneStartPicker(form: ScheduleFormState) {
     }
 
     if (pickTime) {
-        val state = rememberTimePickerState(form.start.hour, form.start.minute, is24h)
+        val state = rememberTimePickerState(value.hour, value.minute, is24h)
         AlertDialog(
             onDismissRequest = { pickTime = false },
             confirmButton = {
                 TextButton(onClick = {
-                    form.start = LocalDateTime.of(form.start.toLocalDate(), LocalTime.of(state.hour, state.minute))
+                    onChange(LocalDateTime.of(value.toLocalDate(), LocalTime.of(state.hour, state.minute)))
                     pickTime = false
                 }) { Text("OK") }
             },
@@ -304,32 +283,31 @@ private fun PhoneStartPicker(form: ScheduleFormState) {
     }
 }
 
-/** Remote-friendly start time: day / hour / minute steppers. */
+/** Remote-friendly date and time: day / hour / minute steppers. */
 @Composable
-private fun TvStartPicker(form: ScheduleFormState, firstFocus: FocusRequester) {
-    val start = form.start.toInstant()
+private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)?) {
+    val instant = value.toInstant()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Stepper(
-            label = formatDate(start),
-            onMinus = { form.start = form.start.minusDays(1) },
-            onPlus = { form.start = form.start.plusDays(1) },
-            minusFocus = firstFocus,
+            label = formatDate(instant),
+            onMinus = { onChange(value.minusDays(1)) },
+            onPlus = { onChange(value.plusDays(1)) },
             width = 280,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Stepper(
-                label = form.start.hour.toString().padStart(2, '0'),
-                onMinus = { form.start = form.start.minusHours(1) },
-                onPlus = { form.start = form.start.plusHours(1) },
+                label = value.hour.toString().padStart(2, '0'),
+                onMinus = { onChange(value.minusHours(1)) },
+                onPlus = { onChange(value.plusHours(1)) },
             )
             Text(":", style = VType.SectionTitle)
             Stepper(
-                label = form.start.minute.toString().padStart(2, '0'),
-                onMinus = { form.start = form.start.minusMinutes(1) },
-                onPlus = { form.start = form.start.plusMinutes(1) },
+                label = value.minute.toString().padStart(2, '0'),
+                onMinus = { onChange(value.minusMinutes(1)) },
+                onPlus = { onChange(value.plusMinutes(1)) },
             )
-            Muted(formatTime(start))
-            VButton("Now", { form.start = Instant.now().toLocalMinute() })
+            Muted(formatTime(instant))
+            if (onNow != null) VButton("Now", onNow)
         }
     }
 }
@@ -339,11 +317,10 @@ private fun Stepper(
     label: String,
     onMinus: () -> Unit,
     onPlus: () -> Unit,
-    minusFocus: FocusRequester? = null,
     width: Int = 56,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        VButton(onClick = onMinus, focusRequester = minusFocus) {
+        VButton(onClick = onMinus) {
             androidx.compose.material3.Icon(VIcons.Minus, "Decrease")
         }
         Text(label, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = width.dp))

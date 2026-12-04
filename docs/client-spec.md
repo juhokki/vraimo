@@ -60,7 +60,9 @@ client disagree, raise it and fix one of them.
 ## 2. Channel search
 
 Search must be reachable from every page. The web client has a search field in the top bar on large
-screens and a Search tab that opens a full-screen search on small screens.
+screens. On small screens and TV, search is a page of its own, opened from a Search tab next to the main
+sections: a "Search" title, the search field and the matching channels below it. It is a navigation step,
+so Back leaves it.
 
 - [ ] **SRCH-01 Channel list.** Load all channels (`GET /api/channels`) the first time search is opened,
   and keep the list for the rest of the session. If loading fails, show the error and try again the next
@@ -70,13 +72,26 @@ screens and a Search tab that opens a full-screen search on small screens.
 - [ ] **SRCH-03 Result rows.** Each result shows the channel logo, the channel name and the programme on
   now. Load the programme on now only for visible rows (`GET /api/epg/now-next?ids=`, at most 50 ids per
   request), and load it again when that programme ends.
-- [ ] **SRCH-04 Opening a result.** Choosing a result closes search, clears the query, opens the
-  [channel page](#4-channel-page) and starts live playback ([CHD-03](#4-channel-page)).
-- [ ] **SRCH-05 Keyboard and remote.** Up and Down move the highlight and wrap around the list. Enter or OK
-  opens the highlighted result. Escape or Back works in two steps in an inline search field: the first
-  press clears the query, the next closes the results. A full-screen search closes at once.
+- [ ] **SRCH-04 Opening a result.** Choosing a result closes search (or leaves the search page), clears
+  the query, opens the [channel page](#4-channel-page) and starts live playback
+  ([CHD-03](#4-channel-page)).
+- [ ] **SRCH-05 Keyboard and remote.** No result is highlighted until the user moves the highlight: Down
+  starts at the first result, Up at the last. Up and Down move the highlight and wrap around the list. Enter or OK
+  opens the highlighted result once the user has moved the highlight. Without that, Enter (or the
+  keyboard's search key) opens the only result, or with several results, none or an empty query, the
+  [search results page](#2-channel-search) (SRCH-07). Clicking or tapping a result always opens it.
+  Escape or Back works in two steps in an inline search field: the first press clears the query, the next
+  closes the results. On the search page, Escape clears the query and Back leaves the page.
 - [ ] **SRCH-06 States.** Show "Loading channels…" while the list loads, "No channels found" when nothing
   matches, and the error message when loading failed.
+- [ ] **SRCH-07 Search results page.** Besides Enter (SRCH-05), a purple arrow button at the right end of
+  the search field ("Show all results") opens it. The button is always shown, also with an empty query or
+  no matches. Opening it closes search and clears the query. The page has a back button and the heading
+  "Results for "‹query›"" ("Search results" for an empty query), and shows every matching channel (at
+  most 50) in the same programme guide as a category ([CH-11](#3-channels-page)–[CH-18](#3-channels-page), including
+  loading the whole list's guide data at once). Back returns to the page search was used on. Show
+  "Loading channels…", "No channels found" and the error message as in SRCH-06. On TV, focus starts on the
+  first channel, and Left past the guide's left edge goes back, as in [CH-06](#3-channels-page).
 
 ## 3. Channels page
 
@@ -99,8 +114,9 @@ Categories and a programme guide for the channels in the selected category.
   (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
 - [ ] **CH-06 Small screens and TV.** The category list and the guide are separate views. Opening a
   category is a navigation step, so the system Back button and the back button in the guide header both
-  return to the list. On TV, opening a category moves focus to the first channel, and returning puts focus
-  back on the category that was open.
+  return to the list. On TV, opening a category moves focus to the first channel, pressing Left past the
+  guide's left edge (the channel column or the header's back button) also returns to the list, and
+  returning puts focus back on the category that was open.
 - [ ] **CH-07 Large screens** (not TV). The list and the guide are side by side. With no category chosen, open the
   first favorite, or the first category if there are no favorites.
 - [ ] **CH-08 Returning to the page.** Coming back (Back) from a channel opened from the guide restores the
@@ -122,10 +138,12 @@ Categories and a programme guide for the channels in the selected category.
   its length. The programme on now is highlighted, with a progress bar. A "now" line marks the current
   time. Everything updates every minute.
 - [ ] **CH-13 Jump to now.** A "Now" button scrolls the timeline back to the current time.
-- [ ] **CH-14 Loading guide data.** Load guide data only for visible rows, plus a margin, in batches of at
-  most 50 channels (`GET /api/epg?ids=`). Load each channel's data again after 15 minutes. Show a
+- [ ] **CH-14 Loading guide data.** As soon as a category's channel list arrives, load guide data for all
+  its channels, in batches of at most 50 (`GET /api/epg?ids=`) requested one after another in list order,
+  so the top rows come first. Skip channels loaded less than 15 minutes ago, and load each channel's data
+  again after 15 minutes. When the category changes, drop batches not yet sent for the old one. Show a
   placeholder until a row's data arrives, "No guide data" when a channel has none, and a "Loading guide…"
-  indicator while visible rows are loading for the first time.
+  indicator until the first batch has arrived.
 - [ ] **CH-15 Long lists.** Render channels in pages of about 100 and add more as the user scrolls.
 - [ ] **CH-16 Category change.** Changing category scrolls the guide back to the top and to the current
   time.
@@ -143,8 +161,9 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 - [ ] **CHD-01 Header.** The header has a back button, the channel logo and name, an "Audio & subtitles"
   settings button ([CHD-14](#4-channel-page)) and a "Record" button.
   - Back returns to the Channels page. If the channel was opened from the guide, the same category and
-    section are selected again ([CH-08](#3-channels-page)). From search or the live banner, the page opens
-    with its default selection.
+    section are selected again ([CH-08](#3-channels-page)). If it was opened from the
+    [search results page](#2-channel-search) (SRCH-07), Back returns there instead. From search or the live
+    banner, the Channels page opens with its default selection.
   - "Record" opens the [Record dialog](#5-record-dialog) for a manual recording: title = channel name,
     start = now, 60 minutes. It is disabled while any recording is running, with "A recording is in
     progress" as the explanation.
@@ -194,9 +213,18 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 - [ ] **CHD-12 Stream restarted for new tracks.** If the player gets 410 with the reason
   `Audio track changed` or `Subtitles changed` (someone, maybe on another device, changed the channel's
   tracks), load the track lists again and rejoin silently with CHD-04. Don't show an error.
-- [ ] **CHD-13 Other stream failures.** For any other playback failure, stop playing and show the
-  "Live TV unavailable" dialog with the reason. Examples: `Taken over by another device`,
-  `Stopped: no viewers`.
+- [ ] **CHD-13 Other stream failures.** When the player hits an error it can't recover from itself, fetch
+  the playlist URL to ask the server why (this also keeps the viewer alive).
+  - **The server gives a reason** (a 4xx answer, e.g. `Taken over by another device`,
+    `Stopped: no viewers`): playback has ended; continue below.
+  - **No reason** (the playlist still answers, a 5xx or 429, or a network error): it's a hiccup. Keep the
+    last frame on screen with a "Reconnecting…" indicator over it, and retry loading after 1, 2, 4, 8 and
+    15 seconds (about 30 seconds in all), asking the server again before each try. When playback runs
+    again, hide the indicator and allow the full set of retries for the next hiccup. When the retries run
+    out, playback has ended with "Connection to the stream was lost".
+  - **When playback has ended,** leave this viewer (`DELETE /api/live/:sessionId`) and show a notice over the
+    last frame, not a dialog: "Live TV stopped", the reason, and "Try again" (starts live TV again with
+    CHD-04; not offered while a recording is running). Failures to start live TV are CHD-05 and CHD-06.
 
 ### Audio and subtitles
 
@@ -253,19 +281,23 @@ Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-c
 ([SCH-03](#7-schedules-page)).
 
 - [ ] **SF-01 Fields.**
-  - Title: up to 200 characters. Shows the channel name as a hint, and an empty title becomes the channel
-    name on the server.
-  - Start: a date and time in local time, with a "Now" button.
-  - Duration: whole minutes from 1 to 1440, with quick choices for 30, 60, 90 and 120 minutes.
-  - The dialog also shows the channel name.
+  - Title and channel name: shown, not editable. The title is the programme title, the schedule's title
+    in edit mode, or the channel name for a manual recording ([CHD-01](#4-channel-page)).
+  - Start: a date and time in local time, with a "Now" button. Changing the start moves the end by the
+    same amount, so the recording keeps its length.
+  - End: a date and time in local time. It starts at the start plus the default length: 60 minutes for a
+    manual recording, the programme's end (SF-02) or the schedule's duration (SF-03).
+  - The save button has focus when the dialog opens, so Enter or OK saves the suggested times at once.
+  - Send `durationMinutes` = end − start in whole minutes.
 - [ ] **SF-02 Filled in from a programme.** Title = programme title. Start = the programme's start, or now
-  if it has already started. Duration = from start to the programme's end, rounded up to whole minutes
-  (at least 1).
+  if it has already started. End = the programme's end, rounded up to a whole minute after the start (at
+  least 1 minute).
 - [ ] **SF-03 Edit mode.** Opened from Schedules, the dialog is titled "Edit schedule" and starts with the
   schedule's values. Saving sends `PUT /api/schedules/:id`; a new schedule sends `POST /api/schedules`.
   Send the start as an ISO 8601 time with a time-zone offset.
-- [ ] **SF-04 Checks before saving.** Reject an invalid start ("Enter a valid start time") and a duration
-  outside 1–1440 ("Duration must be 1–1440 minutes").
+- [ ] **SF-04 Checks before saving.** Reject an invalid start ("Enter a valid start time") or end ("Enter a
+  valid end time"), an end that isn't at least a minute after the start ("End must be after start"), and a
+  recording longer than 1440 minutes ("Recording can be at most 24 hours").
 - [ ] **SF-05 Server rejections.** Show them in the dialog and keep it open. Examples: start more than a
   minute in the past ("Start time is in the past"), overlapping another schedule ("Overlaps with "‹title›"
   (only one recording at a time)"), unknown channel, editing a schedule that is no longer scheduled.
@@ -357,9 +389,10 @@ Details of one programme, and the way to record it. Opened from the guide on the
   the details refresh (PLY-08).
 - [ ] **PLY-07 Interrupted stream.** If the stream answers 410, the server replaced the playback session.
   Request playback again from the current position, up to 3 times in a row. The count starts again once a
-  session has played 10 seconds past where it started. After 3 failed restarts, or for other errors, show
-  a "Playback error" dialog with the reason and "Try again", and a play button to retry from the same
-  position.
+  session has played 10 seconds past where it started. Errors without a server reason first reconnect
+  with the same retries as live TV ([CHD-13](#4-channel-page)). After 3 failed restarts, when reconnecting
+  gives up, or for other errors, show a "Playback error" dialog with the reason and "Try again", and a
+  play button to retry from the same position.
 - [ ] **PLY-08 Details.** Below the player, show the title, a status badge, the channel, the start time,
   the size, reconnects ("Stream reconnected N×") and the file name. Refresh them every 15 seconds.
 
@@ -438,6 +471,6 @@ out why playback stopped, fetch the playlist URL again and read the reason.
 | Live status | 5 s |
 | Schedules, Recordings lists | 10 s |
 | Recording details on the player page | 15 s |
-| Guide data per channel (Channels page) | when it becomes visible, then every 15 min |
+| Guide data per channel (Channels page, search results) | when the channel list opens, then every 15 min |
 | Programme on now (search) | when it becomes visible, then when that programme ends |
 | Guide time and progress bars | 1 min |

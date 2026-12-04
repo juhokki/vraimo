@@ -54,7 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -437,3 +440,21 @@ suspend fun FocusRequester.requestFocusWhenReady(): Boolean {
     }
     return focused > 0
 }
+
+/**
+ * TV: pressing Left out of this group runs [onLeft] instead of moving focus onwards (into the
+ * navigation drawer), e.g. to go back from a guide to the list it was opened from (spec CH-06).
+ */
+fun Modifier.leftExits(enabled: Boolean, onLeft: () -> Unit): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        focusProperties {
+            onExit = {
+                if (requestedFocusDirection == FocusDirection.Left) {
+                    cancelFocusChange()
+                    onLeft()
+                }
+            }
+        }.focusGroup()
+    }

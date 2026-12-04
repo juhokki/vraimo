@@ -30,7 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +56,6 @@ import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -70,7 +68,6 @@ private val ROW_HEIGHT = 64.dp
 private val HEAD_HEIGHT = 40.dp
 
 /** Rows beyond the visible ones whose guide data is fetched ahead. */
-private const val PREFETCH_ROWS = 4
 
 private fun floorToSlot(ms: Long) = ms / (SLOT_MIN * MINUTE_MS) * SLOT_MIN * MINUTE_MS
 private fun minutesToDp(ms: Long): Dp = DP_PER_MIN * (ms / MINUTE_MS.toFloat())
@@ -83,11 +80,12 @@ private fun minutesToDp(ms: Long): Dp = DP_PER_MIN * (ms / MINUTE_MS.toFloat())
 fun EpgGrid(
     channels: List<Channel>,
     epg: Map<Int, List<EpgProgramme>>,
-    /** Visible rows are waiting for their first guide data. */
+    /** The top rows are waiting for their first guide data. */
     epgLoading: Boolean,
     /** The channel list itself is (re)loading, e.g. after switching category. */
     channelsLoading: Boolean,
-    onVisible: (List<Int>) -> Unit,
+    /** Called with every channel id when the list arrives (EpgLoader.load). */
+    onLoadGuide: (List<Int>) -> Unit,
     onOpenChannel: (Int) -> Unit,
     onSelectProgramme: (Channel, EpgProgramme) -> Unit,
     /** Attached to the first row's channel cell, so the caller can move focus into the guide. */
@@ -114,15 +112,8 @@ fun EpgGrid(
         listState.scrollToItem(0)
         hScroll.scrollTo(0)
     }
-    // CH-14: guide data for the visible rows (plus a few ahead).
-    LaunchedEffect(listState, channels) {
-        val index = channels.withIndex().associate { (i, c) -> c.id to i }
-        snapshotFlow {
-            val visible = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Int }
-            val last = visible.lastOrNull()?.let { index[it] } ?: return@snapshotFlow visible
-            visible + channels.subList(last + 1, minOf(channels.size, last + 1 + PREFETCH_ROWS)).map { it.id }
-        }.distinctUntilChanged().collect(onVisible)
-    }
+    // CH-14: guide data for the whole list as soon as it arrives.
+    LaunchedEffect(channels) { onLoadGuide(channels.map { it.id }) }
 
     Box(modifier) {
         Column(Modifier.fillMaxSize()) {

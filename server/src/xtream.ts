@@ -141,9 +141,11 @@ interface RawEpgListing {
 }
 
 /** Full guide (get_simple_data_table, several days); ended programmes are filtered per response. */
-const EPG_FULL_TTL_MS = 3 * 60 * 60_000;
-/** Short guide fallback (20 entries) or no data: runs out sooner. */
-const EPG_SHORT_TTL_MS = 30 * 60_000;
+const EPG_FULL_TTL_MS = 24 * 60 * 60_000;
+/** Short guide (20 entries), only used when the full guide request fails. */
+const EPG_SHORT_TTL_MS = 3 * 60 * 60_000;
+/** The full guide answered with no programmes: the channel has no guide data. */
+const EPG_EMPTY_TTL_MS = 3 * 60 * 60_000;
 /** After a failed fetch, the channel is not asked again for this long (stale data is served meanwhile). */
 const EPG_FAILURE_BACKOFF_MS = 5 * 60_000;
 /** Pause for all EPG calls after HTTP 429 without a Retry-After header. */
@@ -192,11 +194,23 @@ function parseListings(raw: unknown): EpgProgramme[] {
 
 async function fetchEpg(channelId: number): Promise<{ programmes: EpgProgramme[]; ttlMs: number }> {
   const id = String(channelId);
-  const full = parseListings(await apiCall<unknown>("get_simple_data_table", { stream_id: id }));
-  if (full.length > 0) return { programmes: full, ttlMs: EPG_FULL_TTL_MS };
-  if (Date.now() < epgPausedUntil) throw new EpgUnavailableError(epgPausedUntil - Date.now());
-  const short = parseListings(await apiCall<unknown>("get_short_epg", { stream_id: id, limit: "20" }));
-  return { programmes: short, ttlMs: EPG_SHORT_TTL_MS };
+  let full: EpgProgramme[];
+  try {
+    full = parseListings(await apiCall<unknown>("get_simple_data_table", { stream_id: id }));
+  } catch (err) {
+    // Rate limited: the short guide would be refused too (loadEpg pauses EPG calls).
+    if (err instanceof XtreamHttpError && err.status === 429) throw err;
+    // Otherwise the full guide request failed: fall back to the short guide. When the short guide
+    // fails as well, the original error decides the backoff.
+    try {
+      const short = parseListings(await apiCall<unknown>("get_short_epg", { stream_id: id, limit: "20" }));
+      return { programmes: short, ttlMs: EPG_SHORT_TTL_MS };
+    } catch {
+      throw err;
+    }
+  }
+  // An empty full guide means no guide data for this channel; the short guide is empty then too.
+  return { programmes: full, ttlMs: full.length > 0 ? EPG_FULL_TTL_MS : EPG_EMPTY_TTL_MS };
 }
 
 /** One provider fetch per channel at a time; concurrent callers share it. */

@@ -160,6 +160,10 @@ class ChannelDetailViewModel(
     var live by mutableStateOf<StreamSession?>(null)
         private set
     var liveError by mutableStateOf<String?>(null)
+    /** Live playback ended for good (server reason, or reconnecting gave up): the last frame stays on
+     *  screen behind a notice with "Try again" (spec CHD-13). */
+    var streamFailure by mutableStateOf<String?>(null)
+        private set
     var startingLive by mutableStateOf(false)
         private set
     var recordDefaults by mutableStateOf<ScheduleDefaults?>(null)
@@ -183,7 +187,8 @@ class ChannelDetailViewModel(
 
     init {
         controller.onFatal = { _, message ->
-            live?.let { lastViewerId = it.sessionId }
+            val session = live
+            session?.let { lastViewerId = it.sessionId }
             endLive()
             when (message) {
                 // Someone changed the channel's tracks and the server restarted the stream: rejoin silently.
@@ -192,9 +197,15 @@ class ChannelDetailViewModel(
                     subtitles.refresh()
                     watchLive()
                 }
-                RECORDING_STARTED -> followRecording()
+                RECORDING_STARTED -> {
+                    controller.stop()
+                    followRecording()
+                }
                 else -> {
-                    liveError = message
+                    // A notice over the last frame instead of a dialog. This viewer leaves the server (it
+                    // may still be counted after a lost connection); "Try again" starts a new one.
+                    streamFailure = message
+                    session?.let { container.appScope.launch { runCatching { api.stopLive(it.sessionId) } } }
                     store.refresh()
                 }
             }
@@ -216,6 +227,7 @@ class ChannelDetailViewModel(
                 val session = api.startLive(channelId, takeover, replaces = live?.sessionId ?: lastViewerId)
                 lastViewerId = null
                 stoppedByRecording = false
+                streamFailure = null
                 live = session
                 store.myLive.value = MyLive(session.sessionId, channelId)
                 controller.play(api.resolve(session.playlistUrl), null)
@@ -258,6 +270,10 @@ class ChannelDetailViewModel(
 
     /** Ends the live session (screen left, app backgrounded or player closed on TV). */
     fun stopLive() {
+        if (streamFailure != null) {
+            streamFailure = null
+            controller.stop()
+        }
         val session = live ?: return
         lastViewerId = session.sessionId
         endLive()

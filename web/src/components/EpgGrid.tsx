@@ -29,7 +29,7 @@ interface Selected {
 
 interface Props {
   channels: Channel[];
-  /** Search string of the current page, so the channel page's back link returns here. */
+  /** Path of the current page ("/channels?category=…", "/search?q=…"), so the channel page's back link returns here. */
   from: string;
   /** The channel list itself is being (re)loaded, e.g. after switching category. */
   loading?: boolean;
@@ -37,7 +37,7 @@ interface Props {
 
 export default function EpgGrid({ channels, from, loading = false }: Props) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const { epg, loading: epgLoading, observe } = useChannelEpg(scrollEl);
+  const { epg, loading: epgLoading } = useChannelEpg(channels);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -169,7 +169,7 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
             {channels.slice(0, limit).map((c) => {
               const list = epg[c.id];
               return (
-                <div key={c.id} className="epg-row" data-channel-id={c.id} ref={observe}>
+                <div key={c.id} className="epg-row">
                   <Link to={`/channels/${c.id}`} state={{ from, autoplay: true }} className="epg-cell" title={c.name}>
                     <ChannelLogo src={c.logo} />
                     <span className="epg-cell-name truncate">{c.name}</span>

@@ -36,9 +36,7 @@ import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.NavigationDrawerItemDefaults
 import app.vraimo.R
 import app.vraimo.ui.LocalChromeHidden
-import app.vraimo.ui.ChannelRoute
 import app.vraimo.ui.LocalScreenPadding
-import app.vraimo.ui.components.ChannelSearchOverlay
 import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
@@ -60,7 +58,6 @@ fun TvShell() {
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
     PollLiveStatus(liveStatusStore())
-    var searchOpen by remember { mutableStateOf(false) }
     // Keeps screen state when full-screen video moves the host out of the drawer.
     val host = remember { movableContentOf { VraimoNavHost(nav, Modifier.fillMaxSize()) } }
 
@@ -100,23 +97,8 @@ fun TvShell() {
                                 Text("Vraimo", style = VType.SectionTitle)
                             }
                             Tab.entries.forEach { tab ->
+                                // Settings sits at the bottom of the drawer, apart from the main pages.
                                 if (tab == Tab.Settings) {
-                                    // Search opens over the current page (spec section 2), after the main tabs like on mobile.
-                                    NavigationDrawerItem(
-                                        selected = false,
-                                        onClick = { searchOpen = true },
-                                        leadingContent = { Icon(VIcons.Search, null, Modifier.size(24.dp), tint = TvLocalContentColor.current) },
-                                        colors = NavigationDrawerItemDefaults.colors(
-                                            containerColor = VColors.Surface,
-                                            contentColor = VColors.Text,
-                                            inactiveContentColor = VColors.Text,
-                                            focusedContainerColor = VColors.Surface2,
-                                            focusedContentColor = VColors.Text,
-                                        ),
-                                        shape = NavigationDrawerItemDefaults.shape(VShapes.Radius),
-                                    ) {
-                                        Text("Search", color = TvLocalContentColor.current)
-                                    }
                                     Spacer(Modifier.weight(1f))
                                 }
                                 val selected = tab == current
@@ -161,14 +143,5 @@ fun TvShell() {
             }
             ToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp))
         }
-    }
-    if (searchOpen) {
-        ChannelSearchOverlay(
-            onOpenChannel = {
-                searchOpen = false
-                nav.navigate(ChannelRoute(it, autoplay = true))
-            },
-            onClose = { searchOpen = false },
-        )
     }
 }

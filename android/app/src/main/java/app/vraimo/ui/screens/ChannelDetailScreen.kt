@@ -18,6 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -112,6 +115,9 @@ fun ChannelDetailScreen(
     val name = channel.data?.name ?: "Channel"
     val onNow = epg.data?.firstOrNull { it.isOn(now) }
     val playing = vm.live != null
+    // Live TV stopped for good: the last frame stays full screen behind a notice (spec CHD-13).
+    val failure = vm.streamFailure
+    val reconnecting by vm.controller.reconnecting.collectAsStateWithLifecycle()
     val others = status?.live?.takeIf { playing && it.channelId == channelId }?.others ?: 0
 
     // Tracks are per-channel server settings, known once the channel has been played.
@@ -148,7 +154,7 @@ fun ChannelDetailScreen(
     // Set by Back: stay a black full-screen view while the screen animates away, so stopping the
     // stream doesn't flash the channel page.
     var leaving by remember { mutableStateOf(false) }
-    val videoFullscreen = leaving || playing || vm.startingLive || awaitingAutoplay
+    val videoFullscreen = leaving || playing || failure != null || vm.startingLive || awaitingAutoplay
     HideChrome(videoFullscreen)
     // Back leaves the channel, not just full screen: the channel page is skipped.
     val leave = {
@@ -178,13 +184,21 @@ fun ChannelDetailScreen(
                     menu
                 },
         ) {
-            if (playing) {
+            if (playing || failure != null) {
                 PlayerSurface(
                     vm.controller,
                     Modifier.fillMaxSize(),
-                    requestFocus = tv,
+                    requestFocus = tv && failure == null,
                     onControlsVisibilityChange = { controlsVisible = it },
                 )
+                if (playing && reconnecting) ReconnectingPill(Modifier.align(Alignment.TopCenter).padding(16.dp))
+                if (failure != null && !leaving) {
+                    StreamFailureNotice(
+                        message = failure,
+                        starting = vm.startingLive,
+                        onRetry = if (recordingActive) null else ({ vm.watchLive() }),
+                    )
+                }
             } else if (!leaving) {
                 Column(
                     Modifier.align(Alignment.Center),
@@ -442,3 +456,47 @@ private fun LazyListScope.guideItems(
 }
 
 fun plural(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"
+
+/** Over the still picture while the player retries after a hiccup (spec CHD-13). */
+@Composable
+private fun ReconnectingPill(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .clip(VShapes.Pill)
+            .background(Color.Black.copy(alpha = 0.7f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+        Text("Reconnecting…", color = Color.White, style = VType.Small)
+    }
+}
+
+/** Live TV stopped for good: the reason over the last frame, with "Try again" (spec CHD-13). */
+@Composable
+private fun BoxScope.StreamFailureNotice(message: String, starting: Boolean, onRetry: (() -> Unit)?) {
+    val retryFocus = remember { FocusRequester() }
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        VCard(Modifier.widthIn(max = 420.dp)) {
+            Text("Live TV stopped", style = VType.Strong)
+            Muted(message)
+            if (onRetry != null) {
+                VButton(
+                    if (starting) "Starting…" else "Try again",
+                    onRetry,
+                    style = BtnStyle.Primary,
+                    enabled = !starting,
+                    focusRequester = retryFocus,
+                )
+            }
+        }
+    }
+    if (onRetry != null) AutoFocus(retryFocus)
+}

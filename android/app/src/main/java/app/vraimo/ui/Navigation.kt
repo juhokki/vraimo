@@ -21,6 +21,8 @@ import app.vraimo.ui.screens.ChannelsScreen
 import app.vraimo.ui.screens.RecordingPlayerScreen
 import app.vraimo.ui.screens.RecordingsScreen
 import app.vraimo.ui.screens.SchedulesScreen
+import app.vraimo.ui.screens.SearchResultsScreen
+import app.vraimo.ui.components.ChannelSearchScreen
 import app.vraimo.ui.screens.SettingsScreen
 import app.vraimo.ui.components.StatusBanners
 import app.vraimo.ui.theme.VIcons
@@ -29,6 +31,10 @@ import kotlinx.serialization.Serializable
 @Serializable object ChannelsRoute
 /** autoplay: start live TV on arrival (from the guide, search or the live banner; spec CHD-03). */
 @Serializable data class ChannelRoute(val id: Int, val autoplay: Boolean = false)
+/** The search page: a field and the matching channels as you type (spec section 2). */
+@Serializable object SearchRoute
+/** Every channel matching a search, with their guide (spec SRCH-07). */
+@Serializable data class SearchResultsRoute(val query: String)
 @Serializable object SchedulesRoute
 @Serializable object RecordingsRoute
 @Serializable data class RecordingRoute(val id: Int)
@@ -38,6 +44,7 @@ enum class Tab(val label: String, val icon: ImageVector, val route: Any) {
     Channels("Channels", VIcons.Channels, ChannelsRoute),
     Schedules("Schedules", VIcons.Schedules, SchedulesRoute),
     Recordings("Recordings", VIcons.Recordings, RecordingsRoute),
+    Search("Search", VIcons.Search, SearchRoute),
     Settings("Settings", VIcons.Settings, SettingsRoute),
 }
 
@@ -46,6 +53,7 @@ fun NavDestination?.currentTab(): Tab? = when {
     hasRoute(ChannelsRoute::class) || hasRoute(ChannelRoute::class) -> Tab.Channels
     hasRoute(SchedulesRoute::class) -> Tab.Schedules
     hasRoute(RecordingsRoute::class) || hasRoute(RecordingRoute::class) -> Tab.Recordings
+    hasRoute(SearchRoute::class) || hasRoute(SearchResultsRoute::class) -> Tab.Search
     hasRoute(SettingsRoute::class) -> Tab.Settings
     else -> null
 }
@@ -100,6 +108,19 @@ fun VraimoNavHost(nav: NavHostController, modifier: Modifier = Modifier) {
                 autoplay = route.autoplay,
                 onBack = { nav.popBackStack() },
                 onWatchRecording = { nav.navigate(RecordingRoute(it)) },
+            )
+        }
+        composable<SearchRoute> {
+            ChannelSearchScreen(
+                onOpenChannel = { nav.navigate(ChannelRoute(it, autoplay = true)) },
+                onShowResults = { nav.navigate(SearchResultsRoute(it)) },
+            )
+        }
+        composable<SearchResultsRoute> { entry ->
+            SearchResultsScreen(
+                query = entry.toRoute<SearchResultsRoute>().query,
+                onBack = { nav.popBackStack() },
+                onOpenChannel = { nav.navigate(ChannelRoute(it, autoplay = true)) },
             )
         }
         composable<SchedulesRoute> { SchedulesScreen() }

@@ -66,6 +66,7 @@ import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.PageTitle
 import app.vraimo.ui.components.ProgrammeDialog
 import app.vraimo.ui.components.focusRing
+import app.vraimo.ui.components.leftExits
 import app.vraimo.ui.components.requestFocusWhenReady
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
@@ -155,7 +156,8 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             LaunchedEffect(tv, id, hasRows) {
                 if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
             }
-            Column(modifier) {
+            // TV: Left past the guide's left edge returns to the category list, like Back (CH-06).
+            Column(modifier.leftExits(tv && !wide) { vm.clearSelection() }) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -186,7 +188,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         epg = epg,
                         epgLoading = epgLoading,
                         channelsLoading = channels.loading,
-                        onVisible = vm.epg::onVisible,
+                        onLoadGuide = vm.epg::load,
                         onOpenChannel = onOpenChannel,
                         onSelectProgramme = { c, p -> selected = c to p },
                         firstRowFocus = firstRow,

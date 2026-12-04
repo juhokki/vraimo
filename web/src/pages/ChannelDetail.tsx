@@ -29,7 +29,8 @@ export default function ChannelDetail() {
   const location = useLocation();
   const navigate = useNavigate();
   const navState = location.state as { from?: string; autoplay?: boolean } | null;
-  const backSearch = navState?.from ?? "";
+  // Page the channel was opened from ("/channels?category=…", "/search?q=…"); the back link returns there.
+  const backTo = navState?.from ?? "/channels";
   const channel = useApi(() => api.channel(channelId), [channelId]);
   const epg = useApi(() => api.epg(channelId), [channelId]);
   const status = useLiveStatus();
@@ -37,6 +38,9 @@ export default function ChannelDetail() {
 
   const [live, setLive] = useState<StreamSession | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+  // Live playback ended for good (server reason, or reconnecting gave up): the last frame stays on screen
+  // behind a notice with "Try again" (spec CHD-13).
+  const [failed, setFailed] = useState<{ session: StreamSession; message: string } | null>(null);
   const [startingLive, setStartingLive] = useState(false);
   const [recordDefaults, setRecordDefaults] = useState<ScheduleDefaults | null>(null);
   const [selectedProgramme, setSelectedProgramme] = useState<EpgProgramme | null>(null);
@@ -82,6 +86,7 @@ export default function ChannelDetail() {
       const session = await api.startLive(channelId, { takeover, replaces });
       previousViewer.current = null;
       setStoppedByRecording(false);
+      setFailed(null);
       setLive(session);
       setMyLive({ viewerId: session.sessionId, channelId });
       // The server learns the channel's audio and subtitle tracks when the stream starts.
@@ -117,6 +122,7 @@ export default function ChannelDetail() {
 
   useEffect(() => {
     setStoppedByRecording(false);
+    setFailed(null);
     setSelectedProgramme(null);
     setTrackDialog(null);
   }, [channelId]);
@@ -133,7 +139,7 @@ export default function ChannelDetail() {
     if (!navState?.autoplay || !status.status || autoplayHandled.current === location.key) return;
     // StrictMode (dev) runs effects twice; without this guard one click would start two viewers.
     autoplayHandled.current = location.key;
-    navigate(location.pathname + location.search, { replace: true, state: { from: backSearch } });
+    navigate(location.pathname + location.search, { replace: true, state: { from: backTo } });
     // Already playing this channel (e.g. picked it again in search): keep the stream running.
     if (getMyLive()?.channelId === channelId) return;
     if (!status.status.recordingActive) void watchLive();
@@ -146,6 +152,8 @@ export default function ChannelDetail() {
   const nowIso = new Date().toISOString();
   const onNow = epg.data?.find((p) => p.start <= nowIso && p.end > nowIso);
   const showViewers = !!live && otherViewers > 0 && s?.live?.channelId === channelId;
+  // The playing session, or the one that failed (its last frame stays behind the notice).
+  const playerSession = live ?? failed?.session ?? null;
   // Tracks are per-channel server settings shared by everyone; they are known once the channel has been played.
   const tracks = audio.data?.tracks ?? [];
   const subTracks = subtitles.data?.tracks ?? [];
@@ -176,7 +184,7 @@ export default function ChannelDetail() {
   return (
     <section className="player-page">
       <div className="detail-head">
-        <BackLink to={`/channels${backSearch}`} label="channels" />
+        <BackLink to={backTo} label={backTo.startsWith("/search") ? "search results" : "channels"} />
         {channel.data && <ChannelLogo src={channel.data.logo} />}
         <h1 className="page-title truncate">{name}</h1>
         {hasTrackChoice && (
@@ -212,11 +220,33 @@ export default function ChannelDetail() {
       {channel.error && <p className="error">{channel.error}</p>}
 
       <div className="player-slot">
-        {live ? (
+        {playerSession ? (
           <>
             <VideoPlayer
-              key={live.sessionId}
-              src={live.playlistUrl}
+              key={playerSession.sessionId}
+              src={playerSession.playlistUrl}
+              frozen={!live}
+              overlay={
+                !live && failed ? (
+                  <div className="card player-notice" role="alert">
+                    <strong>Live TV stopped</strong>
+                    <p>{failed.message}</p>
+                    {!s?.recordingActive && (
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => void watchLive()}
+                          disabled={startingLive}
+                          autoFocus
+                        >
+                          {startingLive ? "Starting…" : "Try again"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : undefined
+              }
               onFatal={(_status, message) => {
                 // Someone (maybe another device) picked other audio or subtitles: the server restarted
                 // the shared stream, so just re-join it instead of showing an error.
@@ -230,8 +260,13 @@ export default function ChannelDetail() {
                   void followRecording();
                   return;
                 }
+                // Keep the last frame with a notice instead of a dialog. This viewer leaves the server
+                // (it may still be counted after a lost connection); "Try again" starts a new one.
+                if (live) {
+                  setFailed({ session: live, message });
+                  void api.stopLive(live.sessionId).catch(() => {});
+                }
                 endLive();
-                setLiveError(message);
                 void status.reload();
               }}
             />

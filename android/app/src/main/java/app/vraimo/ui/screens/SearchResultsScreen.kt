@@ -1,0 +1,143 @@
+package app.vraimo.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import app.vraimo.data.Channel
+import app.vraimo.data.ChannelRef
+import app.vraimo.data.EpgProgramme
+import app.vraimo.data.ScheduleDefaults
+import app.vraimo.data.VraimoApi
+import app.vraimo.data.programmeDefaults
+import app.vraimo.ui.LocalScreenPadding
+import app.vraimo.ui.common.ChannelIndex
+import app.vraimo.ui.common.EpgLoader
+import app.vraimo.ui.common.Resource
+import app.vraimo.ui.common.liveStatusStore
+import app.vraimo.ui.common.vraimoViewModel
+import app.vraimo.ui.components.BtnStyle
+import app.vraimo.ui.components.CenterMessage
+import app.vraimo.ui.components.ErrorText
+import app.vraimo.ui.components.IconButtonV
+import app.vraimo.ui.components.PageTitle
+import app.vraimo.ui.components.ProgrammeDialog
+import app.vraimo.ui.components.leftExits
+import app.vraimo.ui.components.requestFocusWhenReady
+import app.vraimo.ui.theme.LocalIsTv
+import app.vraimo.ui.theme.VColors
+import app.vraimo.ui.theme.VIcons
+
+private const val MAX_RESULTS = 50
+
+class SearchResultsViewModel(api: VraimoApi, query: String) : ViewModel() {
+    val channels = Resource(viewModelScope) { ChannelIndex.match(ChannelIndex.load(api), query, MAX_RESULTS) }
+    val epg = EpgLoader(viewModelScope, api)
+}
+
+/** Port of SearchResults.tsx: every channel matching a search, with their guide (spec SRCH-07). */
+@Composable
+fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) -> Unit) {
+    val vm = vraimoViewModel(key = "search:$query") { _, api -> SearchResultsViewModel(api, query) }
+    val channels by vm.channels.state.collectAsStateWithLifecycle()
+    val epg by vm.epg.data.collectAsStateWithLifecycle()
+    val epgLoading by vm.epg.loading.collectAsStateWithLifecycle()
+    val status by liveStatusStore().status.collectAsStateWithLifecycle()
+    val tv = LocalIsTv.current
+    val padding = LocalScreenPadding.current
+    val dir = LocalLayoutDirection.current
+
+    var selected by remember { mutableStateOf<Pair<Channel, EpgProgramme>?>(null) }
+    var record by remember { mutableStateOf<Pair<Channel, ScheduleDefaults>?>(null) }
+
+    // TV: start on the first result, once.
+    val firstRow = remember { FocusRequester() }
+    var focusedFirst by rememberSaveable { mutableStateOf(false) }
+    val hasRows = channels.data?.isNotEmpty() == true
+    LaunchedEffect(tv, hasRows) {
+        if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(
+                start = padding.calculateStartPadding(dir),
+                end = padding.calculateEndPadding(dir),
+                top = padding.calculateTopPadding(),
+            )
+            // TV: Left past the guide's left edge goes back, like on a category's guide.
+            .leftExits(tv, onBack),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost, tint = VColors.Primary)
+            PageTitle(if (query.isBlank()) "Search results" else "Results for “$query”", Modifier.weight(1f))
+        }
+        val list = channels.data
+        when {
+            channels.error != null && list == null -> ErrorText(channels.error.orEmpty())
+            list == null -> CenterMessage("Loading channels…")
+            list.isEmpty() -> CenterMessage("No channels found")
+            else -> EpgGrid(
+                channels = list,
+                epg = epg,
+                epgLoading = epgLoading,
+                channelsLoading = false,
+                onLoadGuide = vm.epg::load,
+                onOpenChannel = onOpenChannel,
+                onSelectProgramme = { c, p -> selected = c to p },
+                firstRowFocus = firstRow,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    selected?.let { (channel, p) ->
+        ProgrammeDialog(
+            channelName = channel.name,
+            channelLogo = channel.logo,
+            programme = p,
+            recordingActive = status?.recordingActive == true,
+            onRecord = {
+                record = channel to programmeDefaults(p)
+                selected = null
+            },
+            onClose = { selected = null },
+            onOpenChannel = {
+                selected = null
+                onOpenChannel(channel.id)
+            },
+        )
+    }
+    record?.let { (channel, defaults) ->
+        ScheduleFormSheet(
+            channel = ChannelRef(channel.id, channel.name),
+            defaults = defaults,
+            onClose = { record = null },
+            onSaved = { record = null },
+        )
+    }
+}

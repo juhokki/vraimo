@@ -1,16 +1,13 @@
 package app.vraimo.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,10 +29,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.vraimo.data.Channel
-import app.vraimo.data.VraimoApi
+import app.vraimo.ui.LocalScreenPadding
+import app.vraimo.ui.common.ChannelIndex
 import app.vraimo.data.userMessage
 import app.vraimo.ui.common.LocalApi
 import app.vraimo.ui.common.NowNextLoader
@@ -47,39 +43,27 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 private const val MAX_RESULTS = 30
 
-/** All channels, loaded the first time search opens and kept for the session (spec SRCH-01). */
-private object SearchChannels {
-    private var server: String? = null
-    private var channels: List<Channel>? = null
-
-    suspend fun load(api: VraimoApi): List<Channel> {
-        val key = api.baseUrl.toString()
-        channels?.takeIf { server == key }?.let { return it }
-        return api.channels().also {
-            server = key
-            channels = it
-        }
-    }
-}
-
 /**
- * Full-screen channel search, reachable from every page (spec section 2). Back closes it at once;
- * choosing a result opens the channel and starts live TV.
+ * The search page, reachable from every page through the Search tab (spec section 2). Choosing a
+ * result opens the channel and starts live TV. The keyboard's search key opens the only match, or the
+ * search results page ([onShowResults], spec SRCH-07) with several matches, none, or an empty query.
  */
 @Composable
-fun ChannelSearchOverlay(onOpenChannel: (Int) -> Unit, onClose: () -> Unit) {
+fun ChannelSearchScreen(onOpenChannel: (Int) -> Unit, onShowResults: (String) -> Unit) {
     val api = LocalApi.current
     val scope = rememberCoroutineScope()
     val nowNextLoader = remember { NowNextLoader(scope, api) }
     val nowNext by nowNextLoader.data.collectAsState()
+    // Not saved: coming back to the page (from a channel or the results) starts with an empty query (SRCH-04).
     var query by remember { mutableStateOf("") }
     var channels by remember { mutableStateOf<List<Channel>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val fieldFocus = remember { FocusRequester() }
+    val padding = LocalScreenPadding.current
 
     LaunchedEffect(api) {
         try {
-            channels = SearchChannels.load(api)
+            channels = ChannelIndex.load(api)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -87,10 +71,7 @@ fun ChannelSearchOverlay(onOpenChannel: (Int) -> Unit, onClose: () -> Unit) {
         }
     }
 
-    val results = remember(channels, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) emptyList() else channels.orEmpty().filter { it.name.lowercase().contains(q) }.take(MAX_RESULTS)
-    }
+    val results = remember(channels, query) { ChannelIndex.match(channels.orEmpty(), query, MAX_RESULTS) }
 
     // Programme on now, only for the visible results.
     val listState = rememberLazyListState()
@@ -100,20 +81,11 @@ fun ChannelSearchOverlay(onOpenChannel: (Int) -> Unit, onClose: () -> Unit) {
             .collect { nowNextLoader.onVisible(it) }
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(VColors.Bg)
-                .systemBarsPadding()
-                .imePadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+    Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PageTitle("Search")
             Row(
-                Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(12.dp),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -122,20 +94,25 @@ fun ChannelSearchOverlay(onOpenChannel: (Int) -> Unit, onClose: () -> Unit) {
                     onValueChange = { query = it },
                     placeholder = "Search channels",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    // Picking a result in the list opens it; the search key opens the only match, or the
+                    // results page otherwise (several matches, none, or an empty query).
+                    onSubmit = {
+                        if (results.size == 1) onOpenChannel(results.first().id) else onShowResults(query.trim())
+                    },
                     focusRequester = fieldFocus,
                     modifier = Modifier.weight(1f),
                 )
-                IconButtonV(VIcons.Close, "Close search", onClose, style = BtnStyle.Ghost)
+                // Opens the search results page, always available, even with no query or no matches (spec SRCH-07).
+                IconButtonV(VIcons.Forward, "Show all results", { onShowResults(query.trim()) }, style = BtnStyle.Ghost, tint = VColors.Primary)
             }
-            Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f)) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     query.isBlank() -> Unit
-                    error != null -> ErrorText(error.orEmpty(), Modifier.padding(16.dp))
+                    error != null -> ErrorText(error.orEmpty())
                     channels == null -> CenterMessage("Loading channels…")
                     results.isEmpty() -> CenterMessage("No channels found")
                     else -> LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(results, key = { it.id }) { c ->

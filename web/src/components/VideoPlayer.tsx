@@ -1,39 +1,90 @@
 import Hls from "hls.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+/** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const CONNECTION_LOST = "Connection to the stream was lost";
 
 interface Props {
   src: string;
   /** Seconds to start from; omit to start at the live edge. */
   startPosition?: number;
+  /** Playback failed for good: the server stopped the stream, or reconnecting gave up. */
   onFatal: (status: number | null, message: string) => void;
   onTimeUpdate?: (seconds: number) => void;
   onEnded?: () => void;
+  /** Stop loading and pause, keeping the last frame on screen (e.g. behind a notice). */
+  frozen?: boolean;
+  /** Shown over the video, e.g. the caller's notice after a failure. */
+  overlay?: ReactNode;
 }
 
-// Asks the server why a stream failed (e.g. 410 with "Stopped: a scheduled recording started").
-async function describeFailure(src: string): Promise<{ status: number | null; message: string }> {
+interface Failure {
+  status: number | null;
+  message: string;
+  /** The server gave a reason (4xx): don't retry. Otherwise it was a hiccup worth retrying. */
+  explained: boolean;
+}
+
+// Asks the server why a stream failed (e.g. 410 with "Stopped: a recording started"). Fetching the
+// playlist also keeps this viewer alive while reconnecting.
+async function describeFailure(src: string): Promise<Failure> {
   try {
     const res = await fetch(src);
-    if (res.ok) return { status: null, message: "Playback error" };
+    if (res.ok) return { status: null, message: CONNECTION_LOST, explained: false };
     const body = await res.json().catch(() => null);
-    return { status: res.status, message: body?.error ?? `Stream unavailable (${res.status})` };
+    const message = body?.error ?? `Stream unavailable (${res.status})`;
+    const explained = res.status >= 400 && res.status < 500 && res.status !== 429;
+    return { status: res.status, message, explained };
   } catch {
-    return { status: null, message: "Network error" };
+    return { status: null, message: CONNECTION_LOST, explained: false };
   }
 }
 
-export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate, onEnded }: Props) {
+export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate, onEnded, frozen, overlay }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const onFatalRef = useRef(onFatal);
   onFatalRef.current = onFatal;
+  const frozenRef = useRef(frozen);
+  frozenRef.current = frozen;
+  const [reconnecting, setReconnecting] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current!;
     let disposed = false;
-    const fail = async () => {
-      const { status, message } = await describeFailure(src);
-      if (!disposed) onFatalRef.current(status, message);
+    let attempt = 0;
+    let recovering = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Unexplained errors (network trouble, playlist still fine) are retried with backoff while the last
+    // frame stays on screen; a server reason, or running out of attempts, ends playback.
+    const recover = async (retry: () => void, stopLoading: () => void) => {
+      if (disposed || recovering || frozenRef.current) return;
+      recovering = true;
+      const failure = await describeFailure(src);
+      if (disposed) return;
+      if (failure.explained || attempt >= RETRY_DELAYS_MS.length) {
+        recovering = false;
+        setReconnecting(false);
+        stopLoading();
+        video.pause();
+        onFatalRef.current(failure.status, failure.message);
+        return;
+      }
+      setReconnecting(true);
+      retryTimer = setTimeout(() => {
+        recovering = false;
+        if (!disposed && !frozenRef.current) retry();
+      }, RETRY_DELAYS_MS[attempt++]);
     };
+    // Playing again: hide the overlay, and later hiccups get the full set of attempts.
+    const onPlaying = () => {
+      attempt = 0;
+      setReconnecting(false);
+    };
+    video.addEventListener("playing", onPlaying);
+
     // Without a user gesture (e.g. after a page reload) browsers only allow muted autoplay.
     const autoplay = () =>
       video.play().catch((err: DOMException) => {
@@ -49,21 +100,30 @@ export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate,
       }
     };
     video.addEventListener("playing", enforceStart, { once: true });
-    const cleanupEnforce = () => video.removeEventListener("playing", enforceStart);
+    const cleanup = () => {
+      disposed = true;
+      clearTimeout(retryTimer);
+      setReconnecting(false);
+      video.removeEventListener("playing", enforceStart);
+      video.removeEventListener("playing", onPlaying);
+    };
 
     // Prefer hls.js: native HLS (now also in Chrome/Edge) treats growing playlists as live and starts at the end.
     if (!Hls.isSupported() && video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = src;
+      const load = () => {
+        video.src = src;
+        video.load();
+      };
       const onLoaded = () => {
         if (startPosition !== undefined) video.currentTime = startPosition;
         void autoplay();
       };
-      const onError = () => void fail();
-      video.addEventListener("loadedmetadata", onLoaded, { once: true });
+      const onError = () => void recover(load, () => {});
+      video.addEventListener("loadedmetadata", onLoaded);
       video.addEventListener("error", onError);
+      load();
       return () => {
-        disposed = true;
-        cleanupEnforce();
+        cleanup();
         video.removeEventListener("loadedmetadata", onLoaded);
         video.removeEventListener("error", onError);
         video.removeAttribute("src");
@@ -72,39 +132,61 @@ export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate,
     }
 
     if (!Hls.isSupported()) {
-      cleanupEnforce();
+      cleanup();
       onFatalRef.current(null, "This browser cannot play HLS video");
       return;
     }
     const hls = new Hls({ startPosition: startPosition ?? -1 });
+    hlsRef.current = hls;
     hls.on(Hls.Events.ERROR, (_e, data) => {
       if (!data.fatal) return;
       if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
         hls.recoverMediaError();
         return;
       }
-      hls.destroy();
-      void fail();
+      void recover(
+        () => hls.startLoad(),
+        () => hls.stopLoad(),
+      );
+    });
+    // New data arrived: the connection works again, even before playback resumes.
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      if (!recovering) setReconnecting(false);
     });
     hls.on(Hls.Events.MANIFEST_PARSED, () => void autoplay());
     hls.loadSource(src);
     hls.attachMedia(video);
     return () => {
-      disposed = true;
-      cleanupEnforce();
+      cleanup();
+      hlsRef.current = null;
       hls.destroy();
     };
   }, [src, startPosition]);
+
+  // Frozen: keep the picture but stop fetching and playing.
+  useEffect(() => {
+    if (!frozen) return;
+    hlsRef.current?.stopLoad();
+    videoRef.current?.pause();
+    setReconnecting(false);
+  }, [frozen]);
 
   return (
     <div className="player">
       <video
         ref={videoRef}
-        controls
+        controls={!frozen}
         playsInline
         onTimeUpdate={onTimeUpdate ? (e) => onTimeUpdate(e.currentTarget.currentTime) : undefined}
         onEnded={onEnded}
       />
+      {reconnecting && !frozen && (
+        <div className="player-reconnecting" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
+      {overlay && <div className="player-overlay">{overlay}</div>}
     </div>
   );
 }

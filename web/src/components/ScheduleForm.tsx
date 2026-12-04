@@ -5,9 +5,10 @@ import { useToast } from "../toast";
 import type { LiveInfo, Schedule, ScheduleDefaults, ScheduleInput } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
 
-const DURATION_PRESETS = [30, 60, 90, 120];
 // A schedule starting within this window starts right away and takes the stream from live viewers.
 const STARTS_NOW_MS = 60_000;
+const MINUTE = 60_000;
+const MAX_MINUTES = 1440;
 
 interface Props {
   channel: { id: number; name: string };
@@ -18,11 +19,16 @@ interface Props {
 }
 
 export default function ScheduleForm({ channel, schedule, defaults, onClose, onSaved }: Props) {
-  const [title, setTitle] = useState(schedule?.title ?? defaults?.title ?? channel.name);
-  const [start, setStart] = useState(
+  // Read-only: the programme title, the schedule's title, or the channel name for a manual recording.
+  const title = schedule?.title ?? defaults?.title ?? channel.name;
+  const [start, setStart] = useState(() =>
     toLocalInput(schedule ? new Date(schedule.startTime) : (defaults?.start ?? new Date())),
   );
-  const [duration, setDuration] = useState(String(schedule?.durationMinutes ?? defaults?.durationMinutes ?? 60));
+  const [end, setEnd] = useState(() => {
+    const from = schedule ? new Date(schedule.startTime) : (defaults?.start ?? new Date());
+    const minutes = schedule?.durationMinutes ?? defaults?.durationMinutes ?? 60;
+    return toLocalInput(new Date(from.getTime() + minutes * MINUTE));
+  });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<{ input: ScheduleInput; live: LiveInfo } | null>(null);
@@ -41,14 +47,23 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
     };
   }, [onClose]);
 
+  // Moving the start moves the end with it, so the recording keeps its length.
+  function changeStart(value: string) {
+    const shift = new Date(value).getTime() - new Date(start).getTime();
+    const endMs = new Date(end).getTime();
+    if (!Number.isNaN(shift) && !Number.isNaN(endMs)) setEnd(toLocalInput(new Date(endMs + shift)));
+    setStart(value);
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const durationMinutes = Number(duration);
     const startDate = new Date(start);
+    const endDate = new Date(end);
     if (Number.isNaN(startDate.getTime())) return setError("Enter a valid start time");
-    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) {
-      return setError("Duration must be 1–1440 minutes");
-    }
+    if (Number.isNaN(endDate.getTime())) return setError("Enter a valid end time");
+    const durationMinutes = Math.round((endDate.getTime() - startDate.getTime()) / MINUTE);
+    if (durationMinutes < 1) return setError("End must be after start");
+    if (durationMinutes > MAX_MINUTES) return setError("Recording can be at most 24 hours");
     const input = { channelId: channel.id, title: title.trim(), startTime: startDate.toISOString(), durationMinutes };
     setError(null);
     if (startDate.getTime() <= Date.now() + STARTS_NOW_MS) {
@@ -88,53 +103,32 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
             Cancel
           </button>
           <h2 id="schedule-form-title">{schedule ? "Edit schedule" : "Record"}</h2>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
+          {/* Focused first, so Enter saves the suggested times at once. */}
+          <button type="submit" className="btn btn-primary" disabled={saving} autoFocus>
             {saving ? "Saving…" : "Save"}
           </button>
         </header>
 
         <div className="sheet-body">
-          <p className="muted truncate">{channel.name}</p>
-
-          <label className="field">
-            <span>Title</span>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={channel.name} />
-          </label>
+          <div className="dialog-summary">
+            <strong>{title || channel.name}</strong>
+            {title !== channel.name && <span className="muted small">{channel.name}</span>}
+          </div>
 
           <label className="field">
             <span>Start</span>
             <div className="row">
-              <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
-              <button type="button" className="btn" onClick={() => setStart(toLocalInput(new Date()))}>
+              <input type="datetime-local" value={start} onChange={(e) => changeStart(e.target.value)} required />
+              <button type="button" className="btn" onClick={() => changeStart(toLocalInput(new Date()))}>
                 Now
               </button>
             </div>
           </label>
 
           <label className="field">
-            <span>Duration (minutes)</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={1440}
-              value={duration}
-              onChange={(e) => setDuration(e.target.value)}
-              required
-            />
+            <span>End</span>
+            <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
           </label>
-          <div className="chips" role="group" aria-label="Duration presets">
-            {DURATION_PRESETS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={`chip ${Number(duration) === m ? "chip-active" : ""}`}
-                onClick={() => setDuration(String(m))}
-              >
-                {m} min
-              </button>
-            ))}
-          </div>
 
           {error && (
             <p className="error" role="alert">

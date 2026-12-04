@@ -172,6 +172,8 @@ fun FullScreenSheet(
     saveLabel: String,
     saveEnabled: Boolean,
     onSave: () -> Unit,
+    /** Attached to the Save button, so the caller can focus it first. */
+    saveFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -193,7 +195,7 @@ fun FullScreenSheet(
             ) {
                 VButton("Cancel", onCancel, style = BtnStyle.Ghost)
                 Text(title, style = VType.DialogTitle)
-                VButton(saveLabel, onSave, style = BtnStyle.Primary, enabled = saveEnabled)
+                VButton(saveLabel, onSave, style = BtnStyle.Primary, enabled = saveEnabled, focusRequester = saveFocus)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(VColors.Border).padding(top = 1.dp))
             content()
