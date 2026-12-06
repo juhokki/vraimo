@@ -50,6 +50,25 @@ export interface Recording {
   sizeBytes: number;
 }
 
+/** GET /api/recordings/storage */
+export interface RecordingStorage {
+  saveFolder: string;
+  /** Disk holding the save folder; null when the server can't read it. */
+  disk: { totalBytes: number; freeBytes: number } | null;
+  recordings: {
+    count: number;
+    completed: number;
+    failed: number;
+    inProgress: number;
+    totalBytes: number;
+    totalSeconds: number;
+  };
+  playbackCacheBytes: number;
+  /** Average data rate of finished recordings; null until there is enough to measure. */
+  bytesPerHour: number | null;
+  upcoming: { count: number; minutes: number; estimatedBytes: number | null };
+}
+
 export interface EpgProgramme {
   title: string;
   description: string;

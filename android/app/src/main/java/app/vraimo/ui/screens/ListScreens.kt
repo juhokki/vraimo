@@ -39,17 +39,31 @@ import app.vraimo.ui.components.CenterMessage
 import app.vraimo.ui.components.ConfirmDialog
 import app.vraimo.ui.components.DialogSummary
 import app.vraimo.ui.components.ErrorText
+import app.vraimo.ui.components.IconButtonV
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.PageTitle
 import app.vraimo.ui.components.StatusBadge
 import app.vraimo.ui.components.VButton
 import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.WarnText
+import app.vraimo.ui.theme.VColors
+import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VType
 
 /** Page title + error / loading / empty states shared by the list pages. */
-private fun <T> LazyListScope.listHeader(title: String, state: ResState<List<T>>, empty: String) {
-    item(key = "title") { PageTitle(title, Modifier.padding(bottom = 4.dp)) }
+private fun <T> LazyListScope.listHeader(
+    title: String,
+    state: ResState<List<T>>,
+    empty: String,
+    /** Shown at the right end of the title row (e.g. the Recordings storage info button). */
+    action: (@Composable () -> Unit)? = null,
+) {
+    item(key = "title") {
+        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            PageTitle(title, Modifier.weight(1f))
+            action?.invoke()
+        }
+    }
     state.error?.let { item(key = "error") { ErrorText(it) } }
     if (state.loading && state.data == null) item(key = "loading") { CenterMessage("Loading…") }
     if (state.data?.isEmpty() == true) item(key = "empty") { CenterMessage(empty) }
@@ -143,6 +157,7 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
     val vm = vraimoViewModel { _, api -> RecordingsViewModel(api) }
     val state by vm.recordings.state.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf<Recording?>(null) }
+    var showStorage by remember { mutableStateOf(false) }
     val toast = rememberToast()
 
     LazyColumn(
@@ -150,7 +165,15 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
         contentPadding = LocalScreenPadding.current,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        listHeader("Recordings", state, "No recordings yet.")
+        listHeader("Recordings", state, "No recordings yet.") {
+            IconButtonV(
+                VIcons.Info,
+                "Storage info",
+                { showStorage = true },
+                style = BtnStyle.Ghost,
+                tint = VColors.Primary,
+            )
+        }
         items(state.data.orEmpty(), key = { it.id }) { r ->
             VCard(Modifier.fillMaxWidth()) {
                 CardHead(r.title, r.status)
@@ -168,6 +191,8 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
             }
         }
     }
+
+    if (showStorage) RecordingStorageDialog(vm.storage) { showStorage = false }
 
     deleting?.let { r ->
         ConfirmDialog(

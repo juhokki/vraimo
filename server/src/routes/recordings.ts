@@ -3,10 +3,10 @@ import path from "node:path";
 import { Router } from "express";
 import { z } from "zod";
 import { config } from "../config.js";
-import { recordingEvents, recordings, type Recording } from "../db.js";
+import { recordingEvents, recordings, schedules, type Recording } from "../db.js";
 import { HttpError } from "../http.js";
 import { PlaybackError, startPlayback, stopPlaybackForRecording } from "../playback.js";
-import { removeVod } from "../vod.js";
+import { removeVod, vodCacheBytes } from "../vod.js";
 import { partialPath } from "../recorder.js";
 import { probeMedia } from "../renditions.js";
 import { PLAYER_SUBTITLE_CODECS } from "../tracks.js";
@@ -35,6 +35,53 @@ function getOr404(rawId: string): Recording {
 
 router.get("/", (_req, res) => {
   res.json(recordings.list().map(withFileInfo));
+});
+
+// Storage summary for the Recordings page's info dialog (spec REC-06).
+router.get("/storage", (_req, res) => {
+  const list = recordings.list().map(withFileInfo);
+  const seconds = (r: Recording) =>
+    Math.max(0, ((r.endedAt ? new Date(r.endedAt).getTime() : Date.now()) - new Date(r.startedAt).getTime()) / 1000);
+
+  // Average data rate of finished recordings; estimates how much the free space and upcoming schedules hold.
+  let sampleBytes = 0;
+  let sampleSeconds = 0;
+  for (const r of list) {
+    if (r.status === "completed" && r.endedAt && r.sizeBytes > 0) {
+      sampleBytes += r.sizeBytes;
+      sampleSeconds += seconds(r);
+    }
+  }
+  const bytesPerHour = sampleSeconds >= 60 ? Math.round((sampleBytes / sampleSeconds) * 3600) : null;
+
+  let disk: { totalBytes: number; freeBytes: number } | null = null;
+  try {
+    const s = fs.statfsSync(config.saveFolder);
+    disk = { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize };
+  } catch {}
+
+  const upcoming = schedules.byStatus("scheduled");
+  const upcomingMinutes = upcoming.reduce((sum, s) => sum + s.durationMinutes, 0);
+
+  res.json({
+    saveFolder: path.resolve(config.saveFolder),
+    disk,
+    recordings: {
+      count: list.length,
+      completed: list.filter((r) => r.status === "completed").length,
+      failed: list.filter((r) => r.status === "failed").length,
+      inProgress: list.filter((r) => r.status === "recording").length,
+      totalBytes: list.reduce((sum, r) => sum + r.sizeBytes, 0),
+      totalSeconds: Math.round(list.reduce((sum, r) => sum + (r.sizeBytes > 0 ? seconds(r) : 0), 0)),
+    },
+    playbackCacheBytes: vodCacheBytes(),
+    bytesPerHour,
+    upcoming: {
+      count: upcoming.length,
+      minutes: upcomingMinutes,
+      estimatedBytes: bytesPerHour === null ? null : Math.round((upcomingMinutes / 60) * bytesPerHour),
+    },
+  });
 });
 
 router.get("/:id", (req, res) => {

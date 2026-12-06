@@ -360,6 +360,8 @@ class SchedulesViewModel(val api: VraimoApi) : ViewModel() {
 /** Recordings.tsx */
 class RecordingsViewModel(val api: VraimoApi) : ViewModel() {
     val recordings = Resource(viewModelScope, 10_000) { api.recordings() }
+    /** Loads and polls only while the storage dialog collects it (spec REC-06). */
+    val storage = Resource(viewModelScope, 10_000) { api.recordingStorage() }
 }
 
 // Automatic restarts in a row (spec PLY-07); the count resets once a session has played this far past its start.

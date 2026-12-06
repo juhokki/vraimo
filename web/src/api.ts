@@ -8,6 +8,7 @@ import type {
   NowNext,
   PlaybackSession,
   Recording,
+  RecordingStorage,
   RecordingTracks,
   Schedule,
   ScheduleInput,
@@ -83,6 +84,7 @@ export const api = {
     request<Schedule>(`/api/schedules/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   deleteSchedule: (id: number) => request<void>(`/api/schedules/${id}`, { method: "DELETE" }),
   recordings: () => request<Recording[]>("/api/recordings"),
+  recordingStorage: () => request<RecordingStorage>("/api/recordings/storage"),
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
   /** The recording's audio and subtitle tracks, for the player's settings (spec PLY-09). */
   recordingTracks: (id: number) => request<RecordingTracks>(`/api/recordings/${id}/tracks`),

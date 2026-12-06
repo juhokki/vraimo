@@ -382,6 +382,18 @@ Details of one programme, and the way to record it. Opened from the guide on the
   progress can't be deleted: stop it from Schedules first.
 - [ ] **REC-05 States.** Show "Loading recordings…", the error message on failure, and "No recordings yet."
   when the list is empty.
+- [ ] **REC-06 Storage info.** An info button in the primary colour, at the right end of the "Recordings"
+  title row, opens a "Storage" dialog from `GET /api/recordings/storage`, refreshed every 10 seconds while
+  open. It shows:
+  - a disk bar split into recordings, other used space and free space, and "‹free› free of ‹total›"
+    ("Disk space is not available." when `disk` is null)
+  - the recording count, with how many are completed, failed and in progress
+  - the total size and total length of all recordings
+  - the average size per hour and "about ‹time› of recording" the free space holds (only when
+    `bytesPerHour` isn't null)
+  - upcoming schedules: count, total length and estimated size, flagged "more than the free space" when
+    it doesn't fit ("No scheduled recordings" when there are none)
+  - the playback cache size and the save folder path
 
 ## 9. Recording player page
 

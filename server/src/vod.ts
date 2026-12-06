@@ -217,6 +217,30 @@ export async function removeVod(id: number): Promise<void> {
   fs.rmSync(`${vodDir(id)}.tmp`, { recursive: true, force: true });
 }
 
+// Disk space taken by prepared playback files (converted recordings), in bytes.
+export function vodCacheBytes(): number {
+  let total = 0;
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else {
+        try {
+          total += fs.statSync(full).size;
+        } catch {}
+      }
+    }
+  };
+  walk(VOD_ROOT);
+  return total;
+}
+
 export function serveVodFile(rawId: string, file: string, res: Response): void {
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0 || !(file === MASTER_PLAYLIST || RENDITION_FILE_PATTERN.test(file)) || !isPrepared(id)) {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog";
+import RecordingStorageDialog from "../components/RecordingStorageDialog";
 import StatusBadge from "../components/StatusBadge";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { useToast } from "../toast";
@@ -19,6 +20,7 @@ const playable = (r: Recording) => r.status !== "failed" && r.sizeBytes > 0;
 export default function Recordings() {
   const { data, error, loading, reload } = useApi(() => api.recordings(), [], 10_000);
   const [deleting, setDeleting] = useState<Recording | null>(null);
+  const [showStorage, setShowStorage] = useState(false);
   const toast = useToast();
 
   const actions = (r: Recording) => (
@@ -38,7 +40,21 @@ export default function Recordings() {
 
   return (
     <section>
-      <h1 className="page-title">Recordings</h1>
+      <div className="title-row">
+        <h1 className="page-title">Recordings</h1>
+        <button
+          type="button"
+          className="info-btn"
+          onClick={() => setShowStorage(true)}
+          aria-label="Storage info"
+          title="Storage info"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" />
+          </svg>
+        </button>
+      </div>
       {error && <p className="error">{error}</p>}
       {loading && !data && (
         <div className="loading-state" role="status">
@@ -110,6 +126,8 @@ export default function Recordings() {
           </table>
         </>
       )}
+
+      {showStorage && <RecordingStorageDialog onClose={() => setShowStorage(false)} />}
 
       {deleting && (
         <ConfirmDialog

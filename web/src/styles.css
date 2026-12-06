@@ -2108,3 +2108,114 @@ select:focus,
 .track-prefs-group .muted {
   margin-top: 4px;
 }
+
+/* Recordings title with storage info button (spec REC-06) */
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 12px;
+}
+
+.title-row .page-title {
+  margin: 0;
+}
+
+.info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.info-btn:hover,
+.info-btn:focus-visible {
+  background: var(--surface-2);
+  color: var(--primary-hover);
+}
+
+.info-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.storage-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.storage-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.storage-bar-rec {
+  background: var(--primary);
+}
+
+.storage-bar-other {
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.storage-legend .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+
+.dot-rec {
+  background: var(--primary);
+}
+
+.dot-other {
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.dot-free {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.storage-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.storage-list dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.storage-path {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
