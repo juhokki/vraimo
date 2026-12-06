@@ -90,8 +90,14 @@ export interface SubtitleTrack {
   flags: string[];
 }
 
+/** A recording's audio tracks and the subtitle tracks players can draw (GET /api/recordings/:id/tracks). */
+export interface RecordingTracks {
+  audio: AudioTrack[];
+  subtitles: SubtitleTrack[];
+}
+
 export interface ChannelSubtitles {
-  /** Subtitle tracks that can be shown (burned into the live picture); null until the channel has been watched. */
+  /** Subtitle tracks players can draw (not on the web for now); null until the channel has been watched. */
   tracks: SubtitleTrack[] | null;
   /** Selected track, or null when subtitles are off. */
   selected: number | null;
@@ -117,10 +123,6 @@ export interface LiveInfo {
   others: number;
   /** Whether this browser has a player on the stream (possibly a leftover from a reload). */
   watching: boolean;
-  /** Audio track currently streamed. */
-  audioIndex: number;
-  /** Subtitle track burned into the stream, or null. */
-  subtitleIndex: number | null;
 }
 
 export interface LiveStatus {

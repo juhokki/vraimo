@@ -4,15 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,10 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.vraimo.data.ActiveRecording
-import app.vraimo.data.EpgProgramme
 import app.vraimo.data.Recording
 import app.vraimo.data.formatBytes
-import app.vraimo.data.formatDay
 import app.vraimo.data.formatTime
 import app.vraimo.data.progressFraction
 import app.vraimo.ui.common.LocalApi
@@ -40,88 +33,31 @@ import app.vraimo.ui.common.rememberToast
 import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.ConfirmDialog
 import app.vraimo.ui.components.DialogSummary
-import app.vraimo.ui.components.IconButtonV
 import app.vraimo.ui.components.Muted
-import app.vraimo.ui.components.PageTitle
 import app.vraimo.ui.components.Pill
 import app.vraimo.ui.components.ProgressBar
 import app.vraimo.ui.components.RecDot
 import app.vraimo.ui.components.VButton
 import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.rememberNow
-import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
-import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
 import kotlinx.coroutines.delay
-import java.time.Instant
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 
-/** .detail-head: back link (phones only; TV uses the Back key), title and an optional action. */
-@Composable
-fun DetailHeader(
-    title: String,
-    onBack: () -> Unit,
-    leading: (@Composable () -> Unit)? = null,
-    action: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (!LocalIsTv.current) IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost, tint = VColors.Primary)
-        leading?.invoke()
-        PageTitle(title, Modifier.weight(1f))
-        action?.invoke()
-    }
-}
-
-/** .player.player-preview: 16:9 box with a radial backdrop. */
+/** .player.player-preview: the player area's radial backdrop, standing in for the video. */
 @Composable
 fun PlayerPreview(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     Box(
         modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(VShapes.Radius)
+            .fillMaxSize()
             .background(Brush.radialGradient(0f to VColors.Surface2, 0.75f to Color.Black, 1f to Color.Black)),
         contentAlignment = Alignment.Center,
         content = content,
     )
-}
-
-/**
- * EpgList.tsx as LazyColumn items, grouped by day. Each programme is selectable as a whole and opens its
- * details (spec CHD-19/20); recording goes through that dialog.
- */
-fun LazyListScope.epgItems(programmes: List<EpgProgramme>, now: Instant, onSelect: (EpgProgramme) -> Unit) {
-    var lastDay = ""
-    val withDays = programmes.map { p ->
-        val day = formatDay(p.start)
-        val show = day != lastDay
-        lastDay = day
-        Triple(p, if (show) day else null, p.isOn(now))
-    }
-    items(withDays, key = { (p, _, _) -> "${p.start}-${p.title}" }) { (p, day, isNow) ->
-        Column {
-            day?.let { Muted(it, style = VType.Label, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
-            VCard(Modifier.fillMaxWidth(), highlighted = isNow, onClick = { onSelect(p) }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small)
-                            if (isNow) Pill("Now", VColors.Primary, VColors.PrimaryText)
-                        }
-                        Text(p.title, style = VType.Strong)
-                        if (p.description.isNotBlank()) Muted(p.description, style = VType.Small, maxLines = 2)
-                        if (isNow) ProgressBar(progressFraction(p.start, p.end, now), Modifier.padding(top = 4.dp))
-                    }
-                    Icon(VIcons.Chevron, null, Modifier.size(20.dp).alpha(0.6f), tint = VColors.Text)
-                }
-            }
-        }
-    }
 }
 
 /** RecordingInfo.tsx: shown instead of the live player while this channel records. */
@@ -176,4 +112,26 @@ fun RecordingInfoCard(rec: ActiveRecording, onWatch: () -> Unit, onStopped: () -
             Muted("The recording stops now. The part recorded so far is kept in Recordings.")
         }
     }
+}
+
+/** Over the still picture while the player retries after a hiccup (spec CHD-13) or restarts after a pause (CHD-19). */
+@Composable
+fun ReconnectingPill(modifier: Modifier = Modifier, text: String = "Reconnecting…") {
+    Row(
+        modifier
+            .clip(VShapes.Pill)
+            .background(Color.Black.copy(alpha = 0.7f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+        Text(text, color = Color.White, style = VType.Small)
+    }
+}
+
+/** A notice card in the middle of the black player area. */
+@Composable
+fun BoxScope.StageCard(content: @Composable () -> Unit) {
+    Box(Modifier.align(Alignment.Center).widthIn(max = 560.dp).padding(24.dp)) { content() }
 }

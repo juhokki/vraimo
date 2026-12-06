@@ -47,20 +47,14 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
     };
   }, [onClose]);
 
-  // Moving the start moves the end with it, so the recording keeps its length.
-  function changeStart(value: string) {
-    const shift = new Date(value).getTime() - new Date(start).getTime();
-    const endMs = new Date(end).getTime();
-    if (!Number.isNaN(shift) && !Number.isNaN(endMs)) setEnd(toLocalInput(new Date(endMs + shift)));
-    setStart(value);
-  }
-
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const startDate = new Date(start);
+    const chosenStart = new Date(start);
     const endDate = new Date(end);
-    if (Number.isNaN(startDate.getTime())) return setError("Enter a valid start time");
+    if (Number.isNaN(chosenStart.getTime())) return setError("Enter a valid start time");
     if (Number.isNaN(endDate.getTime())) return setError("Enter a valid end time");
+    // A start in the past means "now" (e.g. a programme that has already begun, or a dialog left open).
+    const startDate = new Date(Math.max(chosenStart.getTime(), Date.now()));
     const durationMinutes = Math.round((endDate.getTime() - startDate.getTime()) / MINUTE);
     if (durationMinutes < 1) return setError("End must be after start");
     if (durationMinutes > MAX_MINUTES) return setError("Recording can be at most 24 hours");
@@ -117,12 +111,7 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
 
           <label className="field">
             <span>Start</span>
-            <div className="row">
-              <input type="datetime-local" value={start} onChange={(e) => changeStart(e.target.value)} required />
-              <button type="button" className="btn" onClick={() => changeStart(toLocalInput(new Date()))}>
-                Now
-              </button>
-            </div>
+            <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
           </label>
 
           <label className="field">

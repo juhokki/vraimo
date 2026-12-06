@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { Link } from "react-router";
 import { formatTime, progressPercent } from "../format";
 import { useLiveStatus } from "../liveStatus";
 import type { EpgProgramme } from "../types";
@@ -10,14 +9,12 @@ const longDay = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "nume
 interface Props {
   channel: { id: number; name: string; logo: string | null };
   programme: EpgProgramme;
-  /** Shows "Open channel" (guide only); the value is the back-link search of the page it was opened from. */
-  openChannelFrom?: string;
   onClose: () => void;
   onRecord: () => void;
 }
 
-/** Programme details with Record (spec section 6); used by the guide grid and the channel page. */
-export default function ProgrammeDialog({ channel, programme: p, openChannelFrom, onClose, onRecord }: Props) {
+/** Programme details with Record (spec section 6); opened from the guide grid. */
+export default function ProgrammeDialog({ channel, programme: p, onClose, onRecord }: Props) {
   const { status } = useLiveStatus();
   const nowIso = new Date().toISOString();
   const isNow = p.start <= nowIso && p.end > nowIso;
@@ -63,11 +60,6 @@ export default function ProgrammeDialog({ channel, programme: p, openChannelFrom
           {p.description && <p className="programme-desc">{p.description}</p>}
         </div>
         <div className="dialog-actions">
-          {openChannelFrom !== undefined && (
-            <Link to={`/channels/${channel.id}`} state={{ from: openChannelFrom, autoplay: true }} className="btn">
-              Open channel
-            </Link>
-          )}
           <button
             type="button"
             className="btn btn-primary btn-icon-text"

@@ -20,49 +20,27 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import app.vraimo.ui.components.PlayerScaffold
 
-/** PlayerView with its built-in controls (touch on phones, D-pad on TV). */
+/** The video picture only; the controls are drawn in Compose (PlayerScaffold). */
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerSurface(
-    controller: PlaybackController,
-    modifier: Modifier = Modifier,
-    fullscreen: Boolean = false,
-    onFullscreenChange: ((Boolean) -> Unit)? = null,
-    requestFocus: Boolean = false,
-    /** Follows the built-in controls showing and hiding (for buttons drawn over the video). */
-    onControlsVisibilityChange: ((Boolean) -> Unit)? = null,
-) {
+fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier) {
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     keepScreenOn = true
+                    useController = false
+                    isFocusable = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     // After a failure the last frame stays behind the notice (spec CHD-13).
                     setKeepContentOnPlayerReset(true)
-                    setShowNextButton(false)
-                    setShowPreviousButton(false)
                     player = controller.player
-                    if (requestFocus) {
-                        isFocusable = true
-                        post { requestFocus() }
-                    }
                 }
             },
-            update = { view ->
-                if (view.player !== controller.player) view.player = controller.player
-                if (onFullscreenChange != null) {
-                    view.setFullscreenButtonClickListener { onFullscreenChange(it) }
-                    view.setFullscreenButtonState(fullscreen)
-                } else {
-                    view.setFullscreenButtonClickListener(null)
-                }
-                view.setControllerVisibilityListener(
-                    onControlsVisibilityChange?.let { cb -> PlayerView.ControllerVisibilityListener { cb(it == android.view.View.VISIBLE) } },
-                )
-            },
+            update = { view -> if (view.player !== controller.player) view.player = controller.player },
             onRelease = { it.player = null },
         )
     }

@@ -40,6 +40,7 @@ import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.foundation.layout.size
 
 private const val MAX_RESULTS = 30
 

@@ -5,10 +5,20 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Response } from "express";
 import { config } from "./config.js";
 import { recordings, type Recording } from "./db.js";
+import { terminateFfmpeg } from "./ffmpegProcess.js";
+import {
+  fileLayout,
+  MAIN_PLAYLIST,
+  MASTER_PLAYLIST,
+  masterPlaylist,
+  probeMedia,
+  RENDITION_FILE_PATTERN,
+  renditionOutputArgs,
+  type ProbedMedia,
+} from "./renditions.js";
 
 const VOD_ROOT = path.join(config.dataDir, "vod");
-const PLAYLIST = "index.m3u8";
-const FILE_PATTERN = /^(index\.m3u8|seg_\d{5}\.ts)$/;
+const PLAYLIST = MAIN_PLAYLIST;
 const SEGMENT_SECONDS = 6;
 const TS_PACKET = 188;
 // Gap or jump in video timestamps that marks a stream reconnect inside the recording.
@@ -21,8 +31,14 @@ const ffprobePath =
     : path.join(path.dirname(config.ffmpegPath), path.basename(config.ffmpegPath).replace(/ffmpeg/i, "ffprobe")));
 
 const vodDir = (id: number) => path.join(VOD_ROOT, String(id));
-export const vodPlaylistUrl = (id: number) => `/api/vod/${id}/${PLAYLIST}`;
-export const isPrepared = (id: number) => fs.existsSync(path.join(vodDir(id), PLAYLIST));
+// Converted recordings have a master playlist (audio renditions); direct ones just the byte-range playlist.
+export const vodPlaylistUrl = (id: number) =>
+  `/api/vod/${id}/${fs.existsSync(path.join(vodDir(id), MASTER_PLAYLIST)) ? MASTER_PLAYLIST : PLAYLIST}`;
+// Written into every prepared VOD; earlier ones (one audio track, no subtitles) count as unprepared and are
+// prepared again the next time they're played.
+const VERSION_FILE = "layout-v2";
+export const isPrepared = (id: number) =>
+  fs.existsSync(path.join(vodDir(id), PLAYLIST)) && fs.existsSync(path.join(vodDir(id), VERSION_FILE));
 
 const queue: number[] = [];
 let current: { id: number; child: ChildProcess | null; cancelled: boolean } | null = null;
@@ -83,29 +99,31 @@ async function prepare(rec: Recording): Promise<"direct" | "converted"> {
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
 
+  const media = await probeMedia(rec.filePath);
   let playlist: string | null = null;
   try {
-    if (await isBrowserCompatible(rec.filePath)) playlist = await buildByteRangePlaylist(rec);
+    if (canPlayDirectly(media)) playlist = await buildByteRangePlaylist(rec);
   } catch (err) {
     if (current?.cancelled) throw err;
     console.warn(`[vod ${rec.id}] direct playback check failed, converting instead:`, err instanceof Error ? err.message : err);
   }
 
   if (playlist) fs.writeFileSync(path.join(tmpDir, PLAYLIST), playlist);
-  else await convert(rec.filePath, tmpDir);
+  else await convert(rec.filePath, tmpDir, media);
+  fs.writeFileSync(path.join(tmpDir, VERSION_FILE), "");
 
   fs.rmSync(finalDir, { recursive: true, force: true });
   fs.renameSync(tmpDir, finalDir);
   return playlist ? "direct" : "converted";
 }
 
-// Browsers (via hls.js) can play H.264 with AAC/MP3 audio straight from the original MPEG-TS bytes.
-async function isBrowserCompatible(file: string): Promise<boolean> {
-  const out = await run(ffprobePath, ["-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", file]);
-  const streams: { codec_type?: string; codec_name?: string }[] = JSON.parse(out).streams ?? [];
-  const video = streams.find((s) => s.codec_type === "video");
-  const audio = streams.find((s) => s.codec_type === "audio");
-  return video?.codec_name === "h264" && (!audio || audio.codec_name === "aac" || audio.codec_name === "mp3");
+/**
+ * Players can play H.264 with one AAC/MP3 audio track straight from the original MPEG-TS bytes (any subtitles come
+ * along). Several audio tracks need renditions: players take only the first audio track of muxed segments.
+ */
+function canPlayDirectly(media: ProbedMedia): boolean {
+  const audioOk = media.audio.length === 0 || (media.audio.length === 1 && ["aac", "mp3"].includes(media.audio[0].codec));
+  return media.video?.codec === "h264" && audioOk;
 }
 
 interface Segment {
@@ -172,26 +190,22 @@ async function buildByteRangePlaylist(rec: Recording): Promise<string | null> {
   ].join("\n");
 }
 
-async function convert(file: string, dir: string): Promise<void> {
+/** Converts into the rendition layout (renditions.ts): copied video and subtitles, every audio track as AAC. */
+async function convert(file: string, dir: string, media: ProbedMedia): Promise<void> {
+  const layout = fileLayout(media);
   await run(config.ffmpegPath, [
     "-hide_banner", "-loglevel", "error", "-nostdin",
     "-i", `file:${file}`,
-    "-map", "0:v:0?", "-map", "0:a:0?",
-    "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "160k",
-    "-f", "hls",
-    "-hls_time", String(SEGMENT_SECONDS),
-    "-hls_list_size", "0",
-    "-hls_playlist_type", "vod",
-    "-hls_segment_filename", path.join(dir, "seg_%05d.ts"),
-    path.join(dir, PLAYLIST),
+    ...renditionOutputArgs(dir, layout.audio.map((t) => t.index), "all"),
   ]);
+  fs.writeFileSync(path.join(dir, MASTER_PLAYLIST), masterPlaylist(layout));
 }
 
 async function cancelCurrent(id?: number): Promise<void> {
   const job = current;
   if (!job || (id !== undefined && job.id !== id)) return;
   job.cancelled = true;
-  job.child?.kill();
+  if (job.child) terminateFfmpeg(job.child);
   while (current === job) await new Promise((r) => setTimeout(r, 50));
 }
 
@@ -205,11 +219,11 @@ export async function removeVod(id: number): Promise<void> {
 
 export function serveVodFile(rawId: string, file: string, res: Response): void {
   const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0 || !FILE_PATTERN.test(file) || !isPrepared(id)) {
+  if (!Number.isInteger(id) || id <= 0 || !(file === MASTER_PLAYLIST || RENDITION_FILE_PATTERN.test(file)) || !isPrepared(id)) {
     res.status(404).json({ error: "Not found" });
     return;
   }
-  const isPlaylist = file === PLAYLIST;
+  const isPlaylist = file.endsWith(".m3u8");
   res.setHeader("Content-Type", isPlaylist ? "application/vnd.apple.mpegurl" : "video/mp2t");
   res.setHeader("Cache-Control", isPlaylist ? "no-cache" : "private, max-age=86400");
   res.sendFile(path.join(vodDir(id), file), (err) => {

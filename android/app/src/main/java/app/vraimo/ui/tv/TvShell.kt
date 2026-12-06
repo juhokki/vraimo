@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,9 +36,9 @@ import androidx.tv.material3.NavigationDrawer
 import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.NavigationDrawerItemDefaults
 import app.vraimo.R
+import app.vraimo.ui.LocalChannelsReset
 import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.LocalScreenPadding
-import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
 import app.vraimo.ui.common.liveStatusStore
@@ -55,6 +56,7 @@ import app.vraimo.ui.theme.VType
 fun TvShell() {
     val nav = rememberNavController()
     val chromeHidden = remember { mutableStateOf(false) }
+    val channelsReset = remember { mutableIntStateOf(0) }
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
     PollLiveStatus(liveStatusStore())
@@ -63,6 +65,7 @@ fun TvShell() {
 
     CompositionLocalProvider(
         LocalChromeHidden provides chromeHidden,
+        LocalChannelsReset provides channelsReset,
         // Overscan-safe margins for TV.
         LocalScreenPadding provides PaddingValues(start = 24.dp, end = 48.dp, top = 27.dp, bottom = 27.dp),
     ) {
@@ -104,7 +107,11 @@ fun TvShell() {
                                 val selected = tab == current
                                 NavigationDrawerItem(
                                     selected = selected,
-                                    onClick = { nav.openTab(tab) },
+                                    onClick = {
+                                        // Channels always opens on its category list (spec CH-06).
+                                        if (tab == Tab.Channels) channelsReset.intValue++
+                                        nav.openTab(tab)
+                                    },
                                     // Keep Up/Down inside the drawer at its first and last items.
                                     modifier = Modifier.focusProperties {
                                         if (tab == Tab.entries.first()) up = FocusRequester.Cancel

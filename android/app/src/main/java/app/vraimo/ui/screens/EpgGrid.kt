@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,13 +29,22 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -45,19 +55,20 @@ import app.vraimo.data.formatShortDay
 import app.vraimo.data.formatTime
 import app.vraimo.data.progressFraction
 import app.vraimo.data.toInstant
-import app.vraimo.ui.components.BtnStyle
+import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.components.ChannelLogo
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.ProgressBar
-import app.vraimo.ui.components.VButton
 import app.vraimo.ui.components.focusRing
 import app.vraimo.ui.components.rememberNow
+import app.vraimo.ui.components.requestFocusWhenReady
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
 import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlin.math.abs
 
 private const val MINUTE_MS = 60_000L
 private const val SLOT_MIN = 30
@@ -66,8 +77,17 @@ private const val MAX_SPAN_MIN = 48 * 60
 private val DP_PER_MIN = 4.dp
 private val ROW_HEIGHT = 64.dp
 private val HEAD_HEIGHT = 40.dp
+/** Focused guide cell: lighter than Surface2 (the on-air highlight), so focus stands out on it too. */
+private val FocusedCell = Color(0xFF3A3A44)
 
 /** Rows beyond the visible ones whose guide data is fetched ahead. */
+
+private fun EpgProgramme.startMs() = start.toInstant().toEpochMilli()
+private fun EpgProgramme.endMs() = end.toInstant().toEpochMilli()
+
+/** The programmes drawn in the guide's time window (the others get no cell). */
+private fun shownProgrammes(programmes: List<EpgProgramme>, windowStart: Long, windowEnd: Long) =
+    programmes.filter { maxOf(it.startMs(), windowStart) < minOf(it.endMs(), windowEnd) }
 
 private fun floorToSlot(ms: Long) = ms / (SLOT_MIN * MINUTE_MS) * SLOT_MIN * MINUTE_MS
 private fun minutesToDp(ms: Long): Dp = DP_PER_MIN * (ms / MINUTE_MS.toFloat())
@@ -107,21 +127,89 @@ fun EpgGrid(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // CH-16: a new channel list starts at the top and at the current time.
+    // CH-16: a different channel list (category change) starts at the top and at the current time. The same
+    // list again (back from a channel: the scroll states are saved with the screen) keeps its place (CH-08).
+    var shownList by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // CH-08 on TV: the cell that last had focus (a channel, or a programme by its start time), saved with the
+    // screen. Coming back from a channel recreates the guide, and that cell gets focus again, once.
+    var focusChannel by rememberSaveable { mutableStateOf<Int?>(null) }
+    var focusStart by rememberSaveable { mutableStateOf<Long?>(null) }
+    var restorePending by remember { mutableStateOf(tv && focusChannel != null) }
+
+    // One focus requester per cell, by channel and programme start (null = the channel cell), so focus can be
+    // moved to a given cell: when returning from a channel, and for Up/Down between programmes.
+    val cellFocus = remember { HashMap<Pair<Int, Long?>, FocusRequester>() }
+    val requesterFor = { channelId: Int, start: Long? -> cellFocus.getOrPut(channelId to start) { FocusRequester() } }
+    // Focus a cell in row [index], scrolling the row on screen first if it isn't composed.
+    val focusCell = { index: Int, channelId: Int, start: Long? ->
+        scope.launch {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.none { it.index == index }) {
+                val first = visible.firstOrNull()?.index ?: 0
+                listState.scrollToItem(if (index < first) index else maxOf(0, index - visible.size + 1))
+            }
+            requesterFor(channelId, start).requestFocusWhenReady()
+        }
+    }
+    // TV Up/Down from a programme: from one on air, the programme on air in that row; otherwise the one
+    // overlapping this programme that starts closest to it. Nothing fits: that row's channel, which leaves the
+    // timeline where it is.
+    val moveVertically: ((Int, EpgProgramme, Int) -> Boolean)? = if (!tv) null else { from, p, dir ->
+        val to = from + dir
+        if (to !in channels.indices) {
+            false
+        } else {
+            val target = channels[to]
+            val shown = shownProgrammes(epg[target.id].orEmpty(), windowStart, windowEnd)
+            val pStart = p.startMs()
+            val pEnd = p.endMs()
+            val pick = if (p.isOn(now)) {
+                shown.firstOrNull { it.isOn(now) }
+            } else {
+                shown.filter { it.startMs() < pEnd && it.endMs() > pStart }.minByOrNull { abs(it.startMs() - pStart) }
+            }
+            focusCell(to, target.id, pick?.startMs())
+            true
+        }
+    }
+
     LaunchedEffect(channels) {
-        listState.scrollToItem(0)
-        hScroll.scrollTo(0)
+        val ids = channels.joinToString(",") { it.id.toString() }
+        if (shownList != null && shownList != ids) {
+            listState.scrollToItem(0)
+            hScroll.scrollTo(0)
+            focusChannel = null
+            focusStart = null
+            restorePending = false
+        }
+        shownList = ids
+    }
+    // While the channel's full-screen video is leaving, the shell's navigation is still hidden; showing it
+    // again moves the whole screen (TvShell's movable host), which drops focus. So restore once it is back.
+    val chromeHidden = LocalChromeHidden.current.value
+    LaunchedEffect(restorePending, channels, chromeHidden) {
+        if (!restorePending || chromeHidden) return@LaunchedEffect
+        val index = channels.indexOfFirst { it.id == focusChannel }
+        if (index >= 0) {
+            val channelId = channels[index].id
+            // The programme may have left the guide meanwhile (it ended); its channel takes its place.
+            val start = focusStart?.takeIf { s ->
+                shownProgrammes(epg[channelId].orEmpty(), windowStart, windowEnd).any { it.startMs() == s }
+            }
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+            requesterFor(channelId, start).requestFocusWhenReady()
+        }
+        restorePending = false
     }
     // CH-14: guide data for the whole list as soon as it arrives.
     LaunchedEffect(channels) { onLoadGuide(channels.map { it.id }) }
 
     Box(modifier) {
         Column(Modifier.fillMaxSize()) {
-            // Time axis: "Now" in the corner, 30-minute labels with the day at each new day.
+            // Time axis: 30-minute labels with the day at each new day, after an empty corner over the channels.
             Row(Modifier.fillMaxWidth().height(HEAD_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(channelColumn), contentAlignment = Alignment.CenterStart) {
-                    VButton({ scope.launch { hScroll.animateScrollTo(0) } }, style = BtnStyle.Ghost) { Text("Now", color = VColors.Primary) }
-                }
+                Spacer(Modifier.width(channelColumn))
                 Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(hScroll)) {
                     Box(Modifier.width(trackWidth).fillMaxHeight()) {
                         var lastDay = ""
@@ -146,6 +234,12 @@ fun EpgGrid(
                     GuideRow(
                         channel = c,
                         focusRequester = if (i == 0) firstRowFocus else null,
+                        requesterFor = { start -> requesterFor(c.id, start) },
+                        onVertical = moveVertically?.let { move -> { p: EpgProgramme, dir: Int -> move(i, p, dir) } },
+                        onCellFocused = { start ->
+                            focusChannel = c.id
+                            focusStart = start
+                        },
                         programmes = epg[c.id],
                         windowStart = windowStart,
                         windowEnd = windowEnd,
@@ -181,6 +275,12 @@ fun EpgGrid(
 private fun GuideRow(
     channel: Channel,
     focusRequester: FocusRequester?,
+    /** The focus requester of this row's cell for a programme start, or null for the channel cell. */
+    requesterFor: (Long?) -> FocusRequester,
+    /** TV: Up (-1) or Down (+1) pressed on a programme; true when it moved the focus. */
+    onVertical: ((EpgProgramme, Int) -> Boolean)?,
+    /** A cell in this row got focus: the programme's start time, or null for the channel cell. */
+    onCellFocused: (Long?) -> Unit,
     programmes: List<EpgProgramme>?,
     windowStart: Long,
     windowEnd: Long,
@@ -194,6 +294,8 @@ private fun GuideRow(
     Row(Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(vertical = 2.dp)) {
         GuideCell(
             onClick = { onOpenChannel(channel.id) },
+            onFocused = { onCellFocused(null) },
+            focusRequester = requesterFor(null),
             modifier = Modifier.width(channelColumn).fillMaxHeight().padding(end = 2.dp)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         ) {
@@ -218,10 +320,23 @@ private fun GuideRow(
                         val end = minOf(p.end.toInstant().toEpochMilli(), windowEnd)
                         if (end <= start) return@forEach
                         val isNow = p.isOn(now)
+                        val programmeStart = p.start.toInstant().toEpochMilli()
                         GuideCell(
                             onClick = { if (isNow) onOpenChannel(channel.id) else onSelectProgramme(channel, p) },
+                            onFocused = { onCellFocused(programmeStart) },
+                            focusRequester = requesterFor(programmeStart),
                             highlighted = isNow,
                             modifier = Modifier
+                                .then(
+                                    if (onVertical == null) Modifier else Modifier.onPreviewKeyEvent { e ->
+                                        val dir = when (e.key) {
+                                            Key.DirectionUp -> -1
+                                            Key.DirectionDown -> 1
+                                            else -> 0
+                                        }
+                                        dir != 0 && e.type == KeyEventType.KeyDown && onVertical(p, dir)
+                                    },
+                                )
                                 .offset(x = minutesToDp(start - windowStart))
                                 .width(maxOf(minutesToDp(end - start) - 2.dp, 2.dp))
                                 .fillMaxHeight(),
@@ -250,16 +365,28 @@ private fun GuideRow(
 private fun GuideCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
+    focusRequester: FocusRequester? = null,
     highlighted: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocused() }
     Box(
         modifier
-            .focusRing(focused, VShapes.Radius)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            // No zoom: cells are packed edge to edge, so a focused one would grow under its neighbours
+            // and the channel column. The border and a lighter background mark focus.
+            .focusRing(focused, VShapes.Radius, grow = false)
             .clip(VShapes.Radius)
-            .background(if (highlighted) VColors.Surface2 else VColors.Surface)
+            .background(
+                when {
+                    focused -> FocusedCell
+                    highlighted -> VColors.Surface2
+                    else -> VColors.Surface
+                },
+            )
             .border(1.dp, if (highlighted) VColors.Primary else VColors.Border, VShapes.Radius)
             .clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),

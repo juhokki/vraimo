@@ -31,7 +31,13 @@ object VIcons {
     val Settings = stroked("settings", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4")
 
     val Play = filled("play", "M8 5.5v13l11-6.5z")
-    val Refresh = stroked("refresh", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7")
+    // Player controls
+    val Pause = filled("pause", "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z")
+    val Volume = stroked("volume", "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11")
+    val Muted = stroked("muted", "M4 9h4l5-4v14l-5-4H4zM16 9.5l5 5M21 9.5l-5 5")
+    val Rewind = stroked("rewind", "M4 5v5h5M4.6 10a8 8 0 1 1 1.3 6")
+    val FastForward = stroked("fast-forward", "M20 5v5h-5M19.4 10a8 8 0 1 0-1.3 6")
+    val Info = stroked("info", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5")
     val Back = stroked("back", "M15 5l-7 7 7 7")
     val Forward = stroked("forward", "M5 12h14M13 6l6 6-6 6")
     val Search = stroked("search", "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4")

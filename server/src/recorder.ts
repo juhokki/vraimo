@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
-import { knownAudioTracks, resolveAudioIndex } from "./tracks.js";
+
 import { config } from "./config.js";
 import { recordings, schedules, type Recording, type Schedule } from "./db.js";
 import { finishPlaybackForRecording } from "./playback.js";
+import { terminateFfmpeg } from "./ffmpegProcess.js";
 import { enqueuePrepare } from "./vod.js";
 import { streamUrl } from "./xtream.js";
 import { recLog, recLogFile } from "./recLog.js";
@@ -164,21 +165,14 @@ export class RecordingSession {
     if (!this.stopReason) {
       this.stopReason = reason;
       if (this.retryTimer) clearTimeout(this.retryTimer);
-      if (this.child) this.child.kill();
+      if (this.child) terminateFfmpeg(this.child);
       else void this.finish();
     }
     return this.done;
   }
 
-  // Decided once per recording so changing the channel's track mid-recording (or a reconnect) can't mix tracks in one file.
-  private audioMap: string | null = null;
-
   private spawnFfmpeg(): void {
     if (this.stopReason) return;
-    // Known audio layout: keep only the channel's selected track. Unknown (never watched): keep every track, as before.
-    this.audioMap ??= knownAudioTracks(this.schedule.channelId)?.length
-      ? `0:a:${resolveAudioIndex(this.schedule.channelId)}?`
-      : "0:a?";
     const args = [
       "-hide_banner",
       "-loglevel", "warning",
@@ -190,8 +184,9 @@ export class RecordingSession {
       "-reconnect_delay_max", "10",
       "-i", streamUrl(this.schedule.channelId),
       "-map", "0:v?",
-      "-map", this.audioMap,
-      // DVB subtitles and teletext are kept as-is for players like Plex and VLC.
+      // Every audio track, so playback can offer them all (spec PLY-09); the channel's saved choice is only a default.
+      "-map", "0:a?",
+      // DVB subtitles and teletext are kept as-is, for our players and for others like Plex and VLC.
       "-map", "0:s?",
       "-c", "copy",
       "-f", "mpegts",
@@ -273,7 +268,8 @@ export class RecordingSession {
     if (this.child && Date.now() - this.lastDataAt > STALL_TIMEOUT_MS) {
       recLog(this.recording.id, "warn", `No data for ${STALL_TIMEOUT_MS / 1000} s, restarting ffmpeg`);
       this.stderrTail += "\nStalled: no data received";
-      this.child.kill();
+      // A stalled ffmpeg is usually stuck in a read, which a single SIGTERM does not interrupt.
+      terminateFfmpeg(this.child);
     }
   }
 

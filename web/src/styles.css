@@ -491,43 +491,8 @@ select:focus,
   gap: 8px;
 }
 
-/* Icon-only header buttons (channel page: Audio & subtitles, Record) */
-.head-icon-btn {
-  flex: none;
-  min-width: var(--tap);
-  padding: 0;
-  justify-content: center;
-}
-
-.head-icon-btn svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.head-icon-btn .head-rec-dot {
-  fill: var(--danger);
-  stroke: none;
-}
-
 .rec-dot.static {
   animation: none;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 16px 0 8px;
-}
-
-.section-head h2 {
-  font-size: 1.1rem;
 }
 
 /* Toast: short confirmation after an action; above the bottom tab bar on phones */
@@ -590,13 +555,6 @@ select:focus,
   margin-top: 6px;
 }
 
-.recording-meta {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .recording-info {
   display: flex;
   flex-direction: column;
@@ -633,15 +591,6 @@ select:focus,
   .rec-dot {
     animation: none;
   }
-}
-
-/* Player: sticks to the top on phones while the guide scrolls */
-.player-slot {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-  background: var(--bg);
-  padding-bottom: 8px;
 }
 
 .player {
@@ -692,6 +641,289 @@ select:focus,
   max-width: 420px;
   max-height: 100%;
   overflow: auto;
+}
+
+/* Player pages (channel, recording): a header, then the video filling the rest of the window */
+.player-shell {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--nav-h) - 28px - env(safe-area-inset-bottom) - var(--banner-h, 0px));
+}
+
+.player-shell .detail-head {
+  flex: none;
+}
+
+.player-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.player-area:fullscreen {
+  border-radius: 0;
+}
+
+.player-area.controls-hidden {
+  cursor: none;
+}
+
+/* The video (or the preview standing in for it) covers the whole area */
+.player-area > .player {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.player-area video {
+  object-fit: contain;
+}
+
+/* Notices and prompts in place of the video */
+.player-area > .card {
+  position: relative;
+  aspect-ratio: auto;
+  max-width: min(480px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+}
+
+/* The control bars sit at the top, so the reconnect pill goes in the middle */
+.player-area .player-reconnecting {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* Custom controls: gradient bars over the top and bottom of the video */
+.pc-top,
+.pc-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  color: #fff;
+  transition: opacity 0.2s ease;
+}
+
+.pc-top {
+  top: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 28px;
+  background: linear-gradient(rgba(0, 0, 0, 0.7), transparent);
+}
+
+.pc-bottom {
+  bottom: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 28px 6px 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+}
+
+.controls-hidden .pc-top,
+.controls-hidden .pc-bottom {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pc-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.9rem;
+  text-shadow: 0 1px 3px #000;
+}
+
+.pc-top .viewers-pill {
+  flex: none;
+  margin: 0;
+}
+
+.pc-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pc-spacer {
+  flex: 1;
+}
+
+.pc-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.pc-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+.pc-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.pc-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.pc-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pc-btn svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pc-btn svg.filled {
+  fill: currentColor;
+  stroke: none;
+}
+
+.pc-btn .pc-rec-dot {
+  fill: var(--danger);
+  stroke: none;
+}
+
+/* "10" inside the skip arrows */
+.pc-skip span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -38%);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+/* "Live" badge, then the programme on now */
+.pc-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pc-time {
+  margin-left: 6px;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pc-volume {
+  display: flex;
+  align-items: center;
+}
+
+.pc-volume-slider {
+  width: 80px;
+  margin-right: 6px;
+}
+
+/* Phones and tablets use their hardware volume */
+@media (hover: none) {
+  .pc-volume-slider {
+    display: none;
+  }
+}
+
+/* Seek bar and volume slider: thin track filled up to --p */
+.pc-seek,
+.pc-volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  /* Undo the global input box (min-height, padding, border) */
+  min-height: 0;
+  padding: 0;
+  border: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--primary) var(--p, 0%), rgba(255, 255, 255, 0.3) var(--p, 0%));
+  cursor: pointer;
+}
+
+.pc-seek {
+  width: calc(100% - 20px);
+  height: 5px;
+  margin: 6px 10px;
+}
+
+.pc-seek::-webkit-slider-thumb,
+.pc-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.pc-seek::-moz-range-thumb,
+.pc-volume-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* The volume knob is a little smaller than the seek knob */
+.pc-volume-slider::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+}
+
+.pc-volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+}
+
+/* No focus ring after a mouse click (the global input:focus outline), only for keyboard focus */
+.pc-seek:focus,
+.pc-volume-slider:focus {
+  outline: none;
+}
+
+.pc-seek:focus-visible,
+.pc-volume-slider:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+}
+
+.recording-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .player-preview {
@@ -819,56 +1051,6 @@ select:focus,
 .player-notice .actions {
   flex-wrap: wrap;
   justify-content: center;
-}
-
-/* EPG list */
-.epg-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.epg-day {
-  font-size: 0.9rem;
-  color: var(--muted);
-  margin: 12px 0 4px;
-  text-transform: capitalize;
-}
-
-/* A whole programme is one button that opens its details */
-.epg-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.epg-item:hover {
-  background: var(--surface-2);
-}
-
-.epg-item:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
-}
-
-.epg-item-chevron {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.6;
 }
 
 .programme-when {
@@ -1381,13 +1563,6 @@ select:focus,
   border-right: 1px solid var(--border);
 }
 
-.epg-now-btn {
-  min-height: 32px;
-  min-width: 0;
-  padding: 4px 10px;
-  color: var(--primary);
-}
-
 .epg-times {
   position: relative;
   flex: none;
@@ -1605,10 +1780,6 @@ select:focus,
     height: 20px;
   }
 
-  .player-slot {
-    position: static;
-  }
-
   /* Nav search: inline dropdown on the right of the top bar */
   .mobile-search-tab {
     display: none;
@@ -1658,6 +1829,11 @@ select:focus,
   /* EPG on tablets: same list → grid flow as phones, under the top nav */
   .epg-page {
     --epg-ch-w: 200px;
+    height: calc(100dvh - 57px - 16px - 24px - var(--banner-h, 0px));
+  }
+
+  /* Player pages fill the window under the top nav */
+  .player-shell {
     height: calc(100dvh - 57px - 16px - 24px - var(--banner-h, 0px));
   }
 
@@ -1826,48 +2002,6 @@ select:focus,
   }
 }
 
-/* Refresh button (category list on phones) */
-.refresh-btn {
-  padding: 0;
-  color: var(--primary);
-  border-radius: 50%;
-}
-
-.refresh-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.refresh-btn:disabled {
-  opacity: 1;
-}
-
-.refresh-btn svg {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.25;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.refresh-btn.spinning svg {
-  animation: spin 0.9s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .refresh-btn.spinning svg {
-    animation-duration: 2.5s;
-  }
-}
-
-/* Tablet: logo only in the top bar */
-@media (min-width: 640px) and (max-width: 1023.98px) {
-  .nav-brand-text {
-    display: none;
-  }
-}
-
 /* Status banners under the top bar: someone else watching (green), recording in progress (orange) */
 .status-banners {
   display: flex;
@@ -1964,22 +2098,6 @@ select:focus,
   min-height: 120px;
   color: var(--muted);
   font-size: 0.9rem;
-}
-
-/* Row under the player: "also watching" pill and the channel's audio/subtitle tracks */
-.player-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  /* Audio and subtitle selectors sit on the right; the "also watching" pill (if any) stays left */
-  justify-content: flex-end;
-  gap: 8px 12px;
-  margin-top: 8px;
-}
-
-.player-meta .viewers-pill {
-  margin-top: 0;
-  margin-right: auto;
 }
 
 /* Audio & subtitles dialog (settings button, and the first-time question) */

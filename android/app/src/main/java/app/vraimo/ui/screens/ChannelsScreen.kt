@@ -42,6 +42,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +58,7 @@ import app.vraimo.data.ChannelRef
 import app.vraimo.data.EpgProgramme
 import app.vraimo.data.ScheduleDefaults
 import app.vraimo.data.programmeDefaults
+import app.vraimo.ui.LocalChannelsReset
 import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.common.CategorySection
 import app.vraimo.ui.common.ChannelsViewModel
@@ -128,6 +134,14 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             when {
                 first != null -> vm.select(first.id, CategorySection.Favorites)
                 categories.data?.isNotEmpty() == true -> vm.select(categories.data!!.first().id, CategorySection.All)
+            }
+        }
+        // TV: picking Channels in the drawer always shows the category list, even when a guide was open.
+        val reset = LocalChannelsReset.current.value
+        LaunchedEffect(reset) {
+            if (reset != vm.handledReset) {
+                vm.handledReset = reset
+                if (!wide) vm.clearSelection()
             }
         }
         // CH-06: on small screens the guide is a step after the list; Back returns to the list.
@@ -224,10 +238,6 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                 selected = null
             },
             onClose = { selected = null },
-            onOpenChannel = {
-                selected = null
-                onOpenChannel(channel.id)
-            },
         )
     }
     record?.let { (channel, defaults) ->
@@ -280,10 +290,7 @@ private fun CategoryPanel(
     }
 
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PageTitle("Categories", Modifier.weight(1f))
-            IconButtonV(VIcons.Refresh, "Refresh channels", vm::refresh, enabled = !vm.refreshing, style = BtnStyle.Ghost, tint = VColors.Primary)
-        }
+        PageTitle("Categories", Modifier.padding(bottom = 8.dp))
         when {
             error != null && categories == null -> ErrorText(error)
             loading && categories == null -> CenterMessage("Loading categories…")
@@ -365,6 +372,7 @@ private fun SectionToggle(title: String, open: Boolean, onToggle: () -> Unit) {
 private fun CategoryItem(name: String, selected: Boolean, starred: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val tv = LocalIsTv.current
     Row(
         modifier
             .fillMaxWidth()
@@ -372,6 +380,12 @@ private fun CategoryItem(name: String, selected: Boolean, starred: Boolean, onCl
             .clip(VShapes.Radius)
             .background(if (selected) VColors.Surface2 else VColors.Surface)
             .border(1.dp, if (selected) VColors.Primary else VColors.Border, VShapes.Radius)
+            // TV: Right opens the category, like OK (and Left in its guide comes back, CH-06).
+            .onPreviewKeyEvent { e ->
+                val open = tv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight
+                if (open) onClick()
+                open
+            }
             .clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
             .heightIn(min = 44.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),

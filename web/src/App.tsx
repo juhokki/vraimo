@@ -27,8 +27,7 @@ export default function App() {
         <div className="app">
           <nav className="nav" aria-label="Main">
             <span className="nav-brand">
-              <img src="/logo.svg" alt="" width={28} height={28} />
-              <span className="nav-brand-text">Vraimo</span>
+              <img src="/logo.svg" alt="Vraimo" width={28} height={28} />
             </span>
             <div className="nav-tabs">
               {tabs.map((t) => (

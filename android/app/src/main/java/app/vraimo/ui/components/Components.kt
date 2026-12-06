@@ -84,10 +84,14 @@ val TapSize = 44.dp
 
 /** Focus ring + slight zoom on TV, like the web :focus-visible outline. */
 @Composable
-fun Modifier.focusRing(focused: Boolean, shape: Shape, color: Color = VColors.Primary): Modifier {
+/**
+ * Focus indication: a border, and on TV a slight zoom. Pass [grow] = false where the element sits
+ * edge to edge with its neighbours (e.g. EPG cells): a wide element would grow under them.
+ */
+fun Modifier.focusRing(focused: Boolean, shape: Shape, color: Color = VColors.Primary, grow: Boolean = true): Modifier {
     val tv = LocalIsTv.current
     return this
-        .then(if (focused && tv) Modifier.scale(1.04f) else Modifier)
+        .then(if (focused && tv && grow) Modifier.scale(1.04f) else Modifier)
         .then(if (focused) Modifier.border(if (tv) 3.dp else 2.dp, color, shape) else Modifier)
 }
 

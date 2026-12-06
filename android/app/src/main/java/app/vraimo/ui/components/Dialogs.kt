@@ -51,7 +51,9 @@ fun VDialog(onDismiss: () -> Unit, dismissable: Boolean = true, content: @Compos
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(remember { MutableInteractionSource() }, null) { if (dismissable) onDismiss() },
+                .clickable(remember { MutableInteractionSource() }, null) { if (dismissable) onDismiss() }
+                // TV: keep tall dialogs inside the overscan-safe area.
+                .then(if (tv) Modifier.padding(vertical = 27.dp) else Modifier),
             contentAlignment = if (tv) Alignment.Center else Alignment.BottomCenter,
         ) {
             Column(

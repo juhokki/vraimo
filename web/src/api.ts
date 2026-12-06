@@ -8,6 +8,7 @@ import type {
   NowNext,
   PlaybackSession,
   Recording,
+  RecordingTracks,
   Schedule,
   ScheduleInput,
   StreamSession,
@@ -64,10 +65,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   categories: () => request<Category[]>("/api/categories"),
-  channels: (params: { categoryId?: string; refresh?: boolean } = {}) => {
+  channels: (params: { categoryId?: string } = {}) => {
     const q = new URLSearchParams();
     if (params.categoryId) q.set("categoryId", params.categoryId);
-    if (params.refresh) q.set("refresh", "true");
     return request<Channel[]>(`/api/channels?${q}`);
   },
   channel: (id: number) => request<Channel>(`/api/channels/${id}`),
@@ -84,6 +84,8 @@ export const api = {
   deleteSchedule: (id: number) => request<void>(`/api/schedules/${id}`, { method: "DELETE" }),
   recordings: () => request<Recording[]>("/api/recordings"),
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
+  /** The recording's audio and subtitle tracks, for the player's settings (spec PLY-09). */
+  recordingTracks: (id: number) => request<RecordingTracks>(`/api/recordings/${id}/tracks`),
   deleteRecording: (id: number) => request<void>(`/api/recordings/${id}`, { method: "DELETE" }),
   playRecording: (id: number) => request<PlaybackSession>(`/api/recordings/${id}/play`, { method: "POST" }),
   epg: (channelId: number) => request<EpgProgramme[]>(`/api/epg/${channelId}`),

@@ -4,7 +4,7 @@ import { formatTime, progressPercent } from "../format";
 import type { Channel, EpgProgramme, ScheduleDefaults } from "../types";
 import { useChannelEpg } from "../useChannelEpg";
 import ChannelLogo from "./ChannelLogo";
-import { programmeDefaults } from "./EpgList";
+import { programmeDefaults } from "../programme";
 import ProgrammeDialog from "./ProgrammeDialog";
 import ScheduleForm from "./ScheduleForm";
 
@@ -27,6 +27,11 @@ interface Selected {
   programme: EpgProgramme;
 }
 
+// Scroll position per page (the `from` path), kept for the session so Back from a channel returns to the
+// same spot in the guide (spec CH-08).
+const savedScroll = new Map<string, { top: number; left: number; limit: number }>();
+const listKey = (channels: Channel[]) => channels.map((c) => c.id).join(",");
+
 interface Props {
   channels: Channel[];
   /** Path of the current page ("/channels?category=…", "/search?q=…"), so the channel page's back link returns here. */
@@ -38,7 +43,8 @@ interface Props {
 export default function EpgGrid({ channels, from, loading = false }: Props) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const { epg, loading: epgLoading } = useChannelEpg(channels);
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [restore] = useState(() => savedScroll.get(from));
+  const [limit, setLimit] = useState(() => restore?.limit ?? PAGE_SIZE);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Selected | null>(null);
   const [record, setRecord] = useState<{ channel: Channel; defaults: ScheduleDefaults } | null>(null);
@@ -52,11 +58,28 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
     return () => clearInterval(id);
   }, []);
 
-  // New channel list (category change): back to the top-left and first page.
+  // Coming back to this page: return to where the guide was left.
+  useLayoutEffect(() => {
+    if (restore) scrollRef.current?.scrollTo({ top: restore.top, left: restore.left });
+  }, [restore]);
+
+  // A different channel list (category change): back to the top-left and first page. The same list loaded
+  // again (returning to the page, a refresh) keeps its place.
+  const shownList = useRef(listKey(channels));
   useEffect(() => {
+    const key = listKey(channels);
+    if (key === shownList.current) return;
+    shownList.current = key;
     setLimit(PAGE_SIZE);
     scrollRef.current?.scrollTo({ top: 0, left: 0 });
   }, [channels]);
+
+  const remember = () => {
+    const el = scrollRef.current;
+    if (el) savedScroll.set(from, { top: el.scrollTop, left: el.scrollLeft, limit });
+  };
+  // More rows rendered: keep enough of them for the remembered position.
+  useEffect(remember, [limit, from]);
 
   const windowStart = floorToSlot(now);
   const windowEnd = useMemo(() => {
@@ -143,19 +166,10 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
   return (
     <>
       <div className="epg-grid-wrap" ref={wrapRef} aria-busy={showLoading}>
-        <div className="epg-grid" ref={setRefs}>
+        <div className="epg-grid" ref={setRefs} onScroll={remember}>
           <div className="epg-grid-inner" style={{ width: `calc(var(--epg-ch-w) + ${trackWidth}px)` }}>
             <div className="epg-head">
-              <div className="epg-corner">
-                <button
-                  type="button"
-                  className="btn btn-ghost epg-now-btn"
-                  onClick={() => scrollRef.current?.scrollTo({ left: 0, behavior: "smooth" })}
-                  title="Jump to now"
-                >
-                  Now
-                </button>
-              </div>
+              <div className="epg-corner" />
               <div className="epg-times" style={{ width: trackWidth }}>
                 {slots.map(({ t, day }) => (
                   <span key={t} className="epg-slot" style={{ left: toPx(t - windowStart) }}>
@@ -236,7 +250,6 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
       {selected && (
         <ProgrammeDialog
           {...selected}
-          openChannelFrom={from}
           onClose={() => setSelected(null)}
           onRecord={() => {
             setRecord({ channel: selected.channel, defaults: programmeDefaults(selected.programme) });

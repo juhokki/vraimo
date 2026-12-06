@@ -126,10 +126,6 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
                 selected = null
             },
             onClose = { selected = null },
-            onOpenChannel = {
-                selected = null
-                onOpenChannel(channel.id)
-            },
         )
     }
     record?.let { (channel, defaults) ->

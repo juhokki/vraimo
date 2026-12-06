@@ -24,6 +24,10 @@ import app.vraimo.data.StreamSession
 import app.vraimo.data.VraimoApi
 import app.vraimo.data.userMessage
 import app.vraimo.player.PlaybackController
+import app.vraimo.player.TrackPick
+import app.vraimo.player.trackPick
+import app.vraimo.data.ChannelSubtitles
+import app.vraimo.data.ChannelAudio
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.time.Instant
+import app.vraimo.data.programmeDefaults
 
 val LocalApi = staticCompositionLocalOf<VraimoApi> { error("No API") }
 
@@ -66,8 +71,6 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
         private set
     var favError by mutableStateOf<String?>(null)
         private set
-    var refreshing by mutableStateOf(false)
-        private set
 
     var favoritesOpen by mutableStateOf(container.device.favoritesOpen)
         private set
@@ -80,6 +83,9 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
             favorites.state.collect { state -> state.data?.let { favIds = it.toSet() } }
         }
     }
+
+    /** The drawer reset (LocalChannelsReset) already handled, so coming back from a channel keeps the guide open. */
+    var handledReset = 0
 
     /** The category last opened; TV puts focus back on it when returning to the list. */
     var lastCategory by mutableStateOf<String?>(null)
@@ -122,27 +128,21 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
             }
         }
     }
-
-    fun refresh() {
-        if (refreshing) return
-        refreshing = true
-        viewModelScope.launch {
-            try {
-                runCatching { api.channels(refresh = true) }
-                categories.reload()
-                channels.reload()
-            } finally {
-                refreshing = false
-            }
-        }
-    }
 }
 
 /** Reason the server gives when a recording takes the provider connection (server live.ts RECORDING_STARTED). */
 const val RECORDING_STARTED = "Stopped: a recording started"
 
-/** Reasons the server gives when the shared stream restarts with other tracks; players rejoin. */
-val TRACKS_CHANGED = setOf("Audio track changed", "Subtitles changed")
+/** Reason the server gives when the shared stream restarts because the channel's audio tracks changed (CHD-12). */
+const val AUDIO_CHANGED = "Audio track changed"
+
+/** The channel's saved audio as the player looks it up among the stream's renditions. */
+private fun audioPick(saved: ChannelAudio): TrackPick? =
+    saved.tracks?.let { trackPick(it, saved.selected, { t -> t.index }, { t -> t.language }) }
+
+/** The channel's saved subtitles as the player looks them up among the stream's subtitle tracks. */
+private fun subtitlePick(saved: ChannelSubtitles): TrackPick? =
+    saved.tracks?.let { trackPick(it, saved.selected, { t -> t.index }, { t -> t.language }) }
 
 /** ChannelDetail.tsx */
 class ChannelDetailViewModel(
@@ -166,6 +166,9 @@ class ChannelDetailViewModel(
         private set
     var startingLive by mutableStateOf(false)
         private set
+    /** Paused live TV (spec CHD-19): this viewer has left the server; the last frame stays until Play. */
+    var livePaused by mutableStateOf(false)
+        private set
     var recordDefaults by mutableStateOf<ScheduleDefaults?>(null)
     /** Another device is watching another channel: ask before taking over (spec CHD-05). */
     var busy by mutableStateOf<LiveInfo?>(null)
@@ -174,7 +177,6 @@ class ChannelDetailViewModel(
         private set
     /** Same-channel takeover: the screen opens this recording's player (CHD-11). */
     var switchToRecording by mutableStateOf<Int?>(null)
-    var selectedProgramme by mutableStateOf<EpgProgramme?>(null)
     var trackDialog by mutableStateOf<TrackDialogMode?>(null)
     /** Autoplay runs once per visit, not again after returning to this screen (CHD-03). State: the screen
      *  shows full-screen "Starting…" until autoplay has decided. */
@@ -191,8 +193,8 @@ class ChannelDetailViewModel(
             session?.let { lastViewerId = it.sessionId }
             endLive()
             when (message) {
-                // Someone changed the channel's tracks and the server restarted the stream: rejoin silently.
-                in TRACKS_CHANGED -> {
+                // Someone changed the channel's audio and the server restarted the stream: rejoin silently.
+                AUDIO_CHANGED -> {
                     audio.refresh()
                     subtitles.refresh()
                     watchLive()
@@ -209,6 +211,13 @@ class ChannelDetailViewModel(
                     store.refresh()
                 }
             }
+        }
+        // CHD-15: the player plays the channel's saved audio and subtitles; it switches at once when they change.
+        viewModelScope.launch {
+            subtitles.state.map { it.data?.let(::subtitlePick) }.distinctUntilChanged().collect { controller.setSubtitles(it) }
+        }
+        viewModelScope.launch {
+            audio.state.map { it.data?.let(::audioPick) }.distinctUntilChanged().collect { controller.setAudio(it) }
         }
         // The takeover notice is about that recording only: clear it when the recording ends.
         viewModelScope.launch {
@@ -228,6 +237,7 @@ class ChannelDetailViewModel(
                 lastViewerId = null
                 stoppedByRecording = false
                 streamFailure = null
+                livePaused = false
                 live = session
                 store.myLive.value = MyLive(session.sessionId, channelId)
                 controller.play(api.resolve(session.playlistUrl), null)
@@ -250,6 +260,43 @@ class ChannelDetailViewModel(
         }
     }
 
+    /** CHD-19: pausing releases the stream. Only this viewer leaves; the server stops it if nobody else watches. */
+    fun pauseLive() {
+        val session = live ?: return
+        lastViewerId = session.sessionId
+        endLive()
+        livePaused = true
+        controller.freeze()
+        container.appScope.launch { runCatching { api.stopLive(session.sessionId) } }
+        store.refresh()
+    }
+
+    /**
+     * Play after a pause: the same checks as the play button. A recording that started meanwhile blocks
+     * live TV (the screen then shows why); otherwise start normally, which asks before taking over another
+     * channel and reports errors.
+     */
+    fun resumeLive() {
+        if (startingLive || resuming) return
+        resuming = true
+        viewModelScope.launch {
+            try {
+                if (store.reload()?.recordingActive == true) {
+                    livePaused = false
+                    controller.stop()
+                } else {
+                    watchLive()
+                }
+            } finally {
+                resuming = false
+            }
+        }
+    }
+
+    /** Checking the live status before restarting paused live TV. */
+    var resuming by mutableStateOf(false)
+        private set
+
     /** A recording took the connection: same channel → its player; another channel → the notice. */
     private fun followRecording() {
         viewModelScope.launch {
@@ -270,8 +317,9 @@ class ChannelDetailViewModel(
 
     /** Ends the live session (screen left, app backgrounded or player closed on TV). */
     fun stopLive() {
-        if (streamFailure != null) {
+        if (streamFailure != null || livePaused) {
             streamFailure = null
+            livePaused = false
             controller.stop()
         }
         val session = live ?: return
@@ -281,26 +329,21 @@ class ChannelDetailViewModel(
         container.appScope.launch { runCatching { api.stopLive(session.sessionId) } }
     }
 
-    fun recordNow(name: String) {
-        recordDefaults = ScheduleDefaults(name, Instant.now(), 60)
+    /** Record dialog for the programme on now, or a manual hour when there's no guide data. */
+    fun recordNow(name: String, onNow: EpgProgramme?) {
+        recordDefaults = onNow?.let { programmeDefaults(it) } ?: ScheduleDefaults(name, Instant.now(), 60)
     }
 
-    /** Saves the Audio & subtitles choice (one request); throws to keep the dialog open with the error. */
+    /**
+     * Saves the Audio & subtitles choice (one request); throws to keep the dialog open with the error. The player
+     * switches as soon as the saved choice is reloaded; the stream carries every track, so nothing restarts.
+     */
     suspend fun saveTracks(choice: TrackChoice) {
-        val audioChanged = choice.audio != null && choice.audio != audio.state.value.data?.selected
-        val subsChanged = choice.subtitlesOffered && choice.subtitles != subtitles.state.value.data?.selected
         api.setChannelTracks(channelId, choice)
         audio.reload()
         subtitles.reload()
         trackDialog = null
         container.toasts.show("Audio and subtitle preferences saved")
-        // The server restarted the shared stream only if something differs from what is playing; follow it.
-        if (live != null && (audioChanged || subsChanged)) {
-            live?.let { lastViewerId = it.sessionId }
-            controller.stop()
-            endLive()
-            watchLive()
-        }
     }
 
     override fun onCleared() {
@@ -333,6 +376,29 @@ class RecordingPlayerViewModel(
 ) : ViewModel() {
     val recording = Resource(viewModelScope, 15_000) { api.recording(recordingId) }
     val controller = PlaybackController(container.app, container.http, viewModelScope)
+
+    /** PLY-09: the recording's audio and subtitle tracks. They're chosen on this device, for this playback. */
+    val tracks = Resource(viewModelScope) { api.recordingTracks(recordingId) }
+    /** Chosen audio track (null = the stream's default, its first) and subtitles (null = off). */
+    var audioChoice by mutableStateOf<Int?>(null)
+        private set
+    var subtitleChoice by mutableStateOf<Int?>(null)
+        private set
+    var showTracks by mutableStateOf(false)
+
+    /** Applies the settings dialog's choice in the player at once; nothing is saved on the server. */
+    fun applyTracks(choice: TrackChoice) {
+        val t = tracks.state.value.data ?: return
+        choice.audio?.let { index ->
+            audioChoice = index
+            controller.setAudio(trackPick(t.audio, index, { it.index }, { it.language }))
+        }
+        if (choice.subtitlesOffered) {
+            subtitleChoice = choice.subtitles
+            controller.setSubtitles(trackPick(t.subtitles, choice.subtitles, { it.index }, { it.language }))
+        }
+        showTracks = false
+    }
 
     var session by mutableStateOf<StreamSession?>(null)
         private set

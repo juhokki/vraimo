@@ -20,19 +20,20 @@ interface Props {
   audio?: { tracks: AudioTrack[]; selected: number };
   /** Offer the subtitle choice only when given. */
   subtitles?: { tracks: SubtitleTrack[]; selected: number | null };
-  /** This channel is being recorded: an audio change only affects the next recording. */
-  recordingHere?: boolean;
   onSave: (choice: TrackChoice) => Promise<void>;
   onClose: () => void;
 }
 
-/** A channel's audio and subtitle choices (saved on the server, shared by all devices and viewers). */
+/**
+ * Audio and subtitle choices of a channel (saved on the server per channel) or a recording (this playback only;
+ * `channelName` is then the recording's title). The web passes audio only for now (spec CHD-14): browsers can't
+ * draw the DVB subtitles the streams carry.
+ */
 export default function TrackPrefsDialog({
   channelName,
   mode,
   audio,
   subtitles,
-  recordingHere = false,
   onSave,
   onClose,
 }: Props) {
@@ -77,7 +78,7 @@ export default function TrackPrefsDialog({
         aria-labelledby="track-prefs-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="track-prefs-title">Audio &amp; subtitles</h2>
+        <h2 id="track-prefs-title">{subtitles ? "Audio & subtitles" : "Audio"}</h2>
         {firstTime ? (
           <p className="muted small">
             {channelName} has{" "}
@@ -97,10 +98,6 @@ export default function TrackPrefsDialog({
                 <span>{audioLabels[i]}</span>
               </label>
             ))}
-            <p className="muted small">
-              Used for everyone watching and for recordings of this channel.
-              {recordingHere && " Audio applies to the next recording."}
-            </p>
           </fieldset>
         )}
 
@@ -117,7 +114,6 @@ export default function TrackPrefsDialog({
                 <span>{subLabels[i]}</span>
               </label>
             ))}
-            <p className="muted small">Subtitles are drawn into the picture for everyone watching this channel.</p>
           </fieldset>
         )}
 

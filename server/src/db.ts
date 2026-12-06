@@ -332,7 +332,7 @@ export const channelAudio = {
 export interface ChannelSubtitles {
   /** Subtitle streams last seen on the channel (null until it has been watched). */
   tracks: SubtitleTrack[] | null;
-  /** Burned into live TV; null = off. */
+  /** Shown by players on live TV (each device starts with it); null = off. */
   selectedIndex: number | null;
   selectedLanguage: string | null;
   /** A preference has been saved; "off" counts as a choice. */

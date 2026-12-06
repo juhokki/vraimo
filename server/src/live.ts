@@ -1,10 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { channelAudio, channelSubtitles } from "./db.js";
-import { burnInVideoArgs, videoEncoder } from "./encoder.js";
 import { HlsSession, playlistUrl } from "./hls.js";
+import { streamCodecs, type RenditionLayout } from "./renditions.js";
 import { isRecording } from "./scheduler.js";
-import { createTrackParser, resolveAudioIndex, resolveSubtitleIndex, type ParsedTracks } from "./tracks.js";
+import { createTrackParser, resolveAudioIndex, type ParsedTracks } from "./tracks.js";
 import { streamUrl } from "./xtream.js";
+
+/**
+ * Live TV carries every audio track of the channel as its own HLS audio rendition (spec CHD-15), so each player
+ * picks its audio on the device and changing it never restarts the stream for others. The saved choice is the
+ * default rendition. The tracks are the ones seen when the channel was last watched (just track 0 until then).
+ */
+function liveLayout(channelId: number): RenditionLayout {
+  const tracks = channelAudio.get(channelId)?.tracks;
+  return {
+    audio: tracks?.length ? tracks.map((t) => ({ index: t.index, language: t.language })) : [{ index: 0, language: null }],
+    defaultAudio: resolveAudioIndex(channelId),
+    codecs: null,
+  };
+}
+
+const layoutKey = (tracks: { index: number; language: string | null }[]) => tracks.map((t) => `${t.index}:${t.language}`).join(",");
 
 // Players reload the live playlist every few seconds; a viewer silent for this long has left.
 const VIEWER_TIMEOUT_MS = 45_000;
@@ -14,10 +30,6 @@ interface Current {
   session: HlsSession;
   channelId: number;
   channelName: string;
-  /** Input audio stream being played (-map 0:a:N). */
-  audioIndex: number;
-  /** Subtitle stream burned into the picture (0:s:N), or null when the video is copied as-is. */
-  subtitleIndex: number | null;
   /** One entry per player. clientId identifies the browser/device, so a reload or a second tab isn't "someone else". */
   viewers: Map<string, { clientId: string; lastSeen: number }>;
 }
@@ -45,10 +57,6 @@ export interface LiveInfo {
   others: number;
   /** Whether the asking client has a player on this stream. */
   watching: boolean;
-  /** Audio track being streamed (index among the channel's audio tracks). */
-  audioIndex: number;
-  /** Subtitle track burned into the stream, or null. */
-  subtitleIndex: number | null;
 }
 
 export interface StartOptions {
@@ -85,14 +93,13 @@ export async function startLive(
 }
 
 /**
- * Starts ffmpeg for a channel with its selected audio and subtitle tracks and makes it the current session.
- * With subtitles on, the video is re-encoded with them drawn in (GPU when available); otherwise it is copied.
- * `onCreated` runs before waiting for the first playlist (so the starting viewer is counted right away).
+ * Starts ffmpeg for a channel and makes it the current session: the video and every subtitle stream copied, and
+ * one audio rendition per audio track (liveLayout). `onCreated` runs before waiting for the first playlist (so
+ * the starting viewer is counted right away).
  *
- * Tracks are chosen from the list seen when the channel was last watched; the stream reports its current
- * list as it starts. If that list resolves the saved choice to other tracks (a track went away or the
- * order changed), the session is opened once more with the right tracks, also when ffmpeg failed because
- * a chosen subtitle stream no longer exists.
+ * The renditions come from the tracks seen when the channel was last watched; the stream reports its current
+ * tracks as it starts. If they differ (first watch, or the channel changed), the session is opened once more
+ * with the right ones.
  */
 async function openSession<T>(
   channel: { id: number; name: string },
@@ -101,17 +108,19 @@ async function openSession<T>(
   retry = true,
 ): Promise<{ entry: Current; result: T }> {
   const initialViewers = new Map(viewers);
-  const audioIndex = resolveAudioIndex(channel.id);
-  const subtitleIndex = resolveSubtitleIndex(channel.id);
-  const videoArgs = subtitleIndex === null ? undefined : burnInVideoArgs(subtitleIndex, await videoEncoder());
+  const layout = liveLayout(channel.id);
   const parser = createTrackParser();
   const learnTracks = (tracks: ParsedTracks) => {
     channelAudio.saveTracks(channel.id, tracks.audio);
     channelSubtitles.saveTracks(channel.id, tracks.subtitles);
+    // Players get the master playlist only after the first playlists exist, by when this is known.
+    layout.codecs = streamCodecs(tracks.video, layout.audio.length > 0);
   };
-  /** Why this session's tracks no longer match the saved choice, or null if they still do. */
-  const tracksChanged = () =>
-    resolveSubtitleIndex(channel.id) !== subtitleIndex ? SUBTITLES_CHANGED : resolveAudioIndex(channel.id) !== audioIndex ? AUDIO_CHANGED : null;
+  /** Why this session's renditions no longer match the stream's audio tracks, or null if they still do. */
+  const tracksChanged = () => {
+    const seen = channelAudio.get(channel.id)?.tracks;
+    return seen?.length && layoutKey(seen) !== layoutKey(layout.audio) ? AUDIO_CHANGED : null;
+  };
   const reopen = () => openSession(channel, initialViewers, onCreated, false);
   let started = false;
   const session = new HlsSession(
@@ -124,25 +133,23 @@ async function openSession<T>(
       "-reconnect_delay_max", "10",
       "-i", streamUrl(channel.id),
     ],
+    layout,
     (s, error) => {
       if (current?.session === s) current = null;
       void s.stop(`Live stream ended${error ? `: ${error}` : ""}`);
     },
     {
-      audioIndex,
-      videoArgs,
       // The live stream is the only connection to the provider, so learn the channel's tracks from it.
       onStderr: (chunk) => {
         const tracks = parser.push(chunk);
         if (!tracks) return;
         learnTracks(tracks);
         // Normally known before the first playlist (handled below); this covers a slower report.
-        const reason = tracksChanged();
-        if (started && reason) void restartLiveMedia(channel.id, reason).catch((err) => console.error("[live] restart failed:", err));
+        if (started && tracksChanged()) void restartLive(channel.id).catch((err) => console.error("[live] restart failed:", err));
       },
     },
   );
-  const entry: Current = { session, channelId: channel.id, channelName: channel.name, audioIndex, subtitleIndex, viewers };
+  const entry: Current = { session, channelId: channel.id, channelName: channel.name, viewers };
   current = entry;
   const result = onCreated(entry);
   session.start();
@@ -171,22 +178,23 @@ async function openSession<T>(
   return { entry, result };
 }
 
-/** Reasons players see (as a 410) when the shared stream restarts with other tracks; clients re-join on these. */
+/**
+ * Reason players see (as a 410) when the shared stream restarts because the channel's audio tracks changed while
+ * it ran; clients re-join on it (spec CHD-12). Choosing audio or subtitles never restarts the stream.
+ */
 export const AUDIO_CHANGED = "Audio track changed";
-export const SUBTITLES_CHANGED = "Subtitles changed";
 /** Reason players see when a scheduled recording takes the provider connection (web ChannelDetail checks for it). */
 export const RECORDING_STARTED = "Stopped: a recording started";
 
 /**
- * The channel's audio or subtitle choice changed: restart its live stream with the new tracks, keeping
- * everyone as viewers. Players of the old stream get a 410 with `reason` and re-join.
+ * The stream reported other audio tracks after it started: restart it with renditions for them, keeping everyone
+ * as viewers. Players of the old stream get a 410 with AUDIO_CHANGED and re-join.
  */
-export async function restartLiveMedia(channelId: number, reason: string): Promise<void> {
+async function restartLive(channelId: number): Promise<void> {
   const old = current;
   if (!old || old.channelId !== channelId || isRecording()) return;
-  if (old.audioIndex === resolveAudioIndex(channelId) && old.subtitleIndex === resolveSubtitleIndex(channelId)) return;
   current = null;
-  await old.session.stop(reason);
+  await old.session.stop(AUDIO_CHANGED);
   await openSession({ id: old.channelId, name: old.channelName }, old.viewers, () => undefined);
 }
 
@@ -230,8 +238,6 @@ export function liveInfo(clientId?: string): LiveInfo | null {
     viewers,
     others,
     watching: viewers > others,
-    audioIndex: current.audioIndex,
-    subtitleIndex: current.subtitleIndex,
   };
 }
 

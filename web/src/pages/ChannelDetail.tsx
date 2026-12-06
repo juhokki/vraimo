@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError } from "../api";
-import BackLink from "../components/BackLink";
 import ConfirmDialog from "../components/ConfirmDialog";
 import ChannelLogo from "../components/ChannelLogo";
-import EpgList, { programmeDefaults } from "../components/EpgList";
-import ProgrammeDialog from "../components/ProgrammeDialog";
+import PlayerShell, { PlayerAction } from "../components/PlayerShell";
 import RecordingInfo from "../components/RecordingInfo";
 import ErrorDialog from "../components/ErrorDialog";
 import ScheduleForm from "../components/ScheduleForm";
 import TrackPrefsDialog, { type TrackChoice } from "../components/TrackPrefsDialog";
 import VideoPlayer from "../components/VideoPlayer";
+import { formatTime } from "../format";
 import { getMyLive, setMyLive } from "../liveSession";
 import { useLiveStatus, useOtherViewers } from "../liveStatus";
+import { programmeDefaults } from "../programme";
 import { useToast } from "../toast";
-import type { EpgProgramme, LiveInfo, ScheduleDefaults, StreamSession } from "../types";
+import type { LiveInfo, ScheduleDefaults, StreamSession } from "../types";
 import { useApi } from "../useApi";
+import { trackPick } from "../trackPick";
 
-// Reasons the server gives when the shared live stream restarts with other tracks (see server live.ts).
-const TRACKS_CHANGED = new Set(["Audio track changed", "Subtitles changed"]);
+// Reason the server gives when the shared live stream restarts with another audio track (see server live.ts).
+const AUDIO_CHANGED = "Audio track changed";
 // Reason when a scheduled recording takes the provider connection (server RECORDING_STARTED).
 const RECORDING_STARTED = "Stopped: a recording started";
 
@@ -41,9 +42,12 @@ export default function ChannelDetail() {
   // Live playback ended for good (server reason, or reconnecting gave up): the last frame stays on screen
   // behind a notice with "Try again" (spec CHD-13).
   const [failed, setFailed] = useState<{ session: StreamSession; message: string } | null>(null);
+  // Paused live TV (spec CHD-19): this viewer has left the server; the session's last frame stays on screen.
+  const [paused, setPaused] = useState<StreamSession | null>(null);
   const [startingLive, setStartingLive] = useState(false);
   const [recordDefaults, setRecordDefaults] = useState<ScheduleDefaults | null>(null);
-  const [selectedProgramme, setSelectedProgramme] = useState<EpgProgramme | null>(null);
+  // The playing <video>, for the custom controls.
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [busy, setBusy] = useState<LiveInfo | null>(null);
   // This page's live TV was stopped by a recording on another channel: explain instead of showing an error.
   const [stoppedByRecording, setStoppedByRecording] = useState(false);
@@ -54,8 +58,8 @@ export default function ChannelDetail() {
   const previousViewer = useRef<string | null>(null);
   const autoplayHandled = useRef<string | null>(null);
   const audio = useApi(() => api.channelAudio(channelId), [channelId]);
-  const subtitles = useApi(() => api.channelSubtitles(channelId), [channelId]);
-  // The "Audio & subtitles" dialog: opened with the header button, or by itself the first time (spec CHD-15/17).
+  // The audio settings dialog: opened with the controls' button, or by itself the first time (spec CHD-15/17).
+  // Subtitles aren't offered on the web for now: the stream carries DVB subtitles, which browsers can't draw.
   const [trackDialog, setTrackDialog] = useState<"settings" | "first-time" | null>(null);
   // Channel the first-time track prompt was already shown for during this visit (never nag twice).
   const promptedFor = useRef<number | null>(null);
@@ -87,11 +91,11 @@ export default function ChannelDetail() {
       previousViewer.current = null;
       setStoppedByRecording(false);
       setFailed(null);
+      setPaused(null);
       setLive(session);
       setMyLive({ viewerId: session.sessionId, channelId });
-      // The server learns the channel's audio and subtitle tracks when the stream starts.
+      // The server learns the channel's audio tracks when the stream starts.
       void audio.reload();
-      void subtitles.reload();
     } catch (err) {
       const details = err instanceof ApiError ? (err.body as { details?: { code?: string } } | null)?.details : null;
       if (err instanceof ApiError && err.status === 409 && details?.code === "live_busy") {
@@ -103,6 +107,32 @@ export default function ChannelDetail() {
       setStartingLive(false);
       void status.reload();
     }
+  }
+
+  // CHD-19: pausing releases the stream. Only this viewer leaves; the server stops it if nobody else watches.
+  function pauseLive() {
+    const session = liveRef.current;
+    if (!session) return;
+    previousViewer.current = session.sessionId;
+    setPaused(session);
+    endLive();
+    void api.stopLive(session.sessionId).catch(() => {});
+    void status.reload();
+  }
+
+  // Play after a pause: the same checks as the play button. A recording that started meanwhile blocks live
+  // TV (the page then shows why); otherwise start normally, which asks before taking over another channel.
+  async function resumeLive() {
+    if (startingLive) return;
+    setStartingLive(true);
+    const current = await api.liveStatus().catch(() => null);
+    void status.reload();
+    if (current?.recordingActive) {
+      setStartingLive(false);
+      setPaused(null);
+      return;
+    }
+    await watchLive();
   }
 
   // A recording took the connection while watching. Same channel: keep watching it as the recording;
@@ -123,7 +153,7 @@ export default function ChannelDetail() {
   useEffect(() => {
     setStoppedByRecording(false);
     setFailed(null);
-    setSelectedProgramme(null);
+    setPaused(null);
     setTrackDialog(null);
   }, [channelId]);
   // The notice is about that recording only: once it ends, a later recording mustn't bring it back.
@@ -152,80 +182,89 @@ export default function ChannelDetail() {
   const nowIso = new Date().toISOString();
   const onNow = epg.data?.find((p) => p.start <= nowIso && p.end > nowIso);
   const showViewers = !!live && otherViewers > 0 && s?.live?.channelId === channelId;
-  // The playing session, or the one that failed (its last frame stays behind the notice).
-  const playerSession = live ?? failed?.session ?? null;
+  // The playing session, or the paused or failed one (its last frame stays on screen).
+  const playerSession = live ?? paused ?? failed?.session ?? null;
   // Tracks are per-channel server settings shared by everyone; they are known once the channel has been played.
   const tracks = audio.data?.tracks ?? [];
-  const subTracks = subtitles.data?.tracks ?? [];
-  const hasTrackChoice = tracks.length > 1 || subTracks.length > 0;
+  const hasTrackChoice = tracks.length > 1;
 
   // First time a channel with a real choice is opened (or its tracks are discovered by playing it) and no
   // preference is saved yet: ask once. Tracks are only known after the channel has been played at least once.
   const needAudio = tracks.length > 1 && audio.data?.chosen === false;
-  const needSubs = subTracks.length > 0 && subtitles.data?.chosen === false;
   useEffect(() => {
-    if (promptedFor.current === channelId || !(needAudio || needSubs)) return;
+    if (promptedFor.current === channelId || !needAudio) return;
     promptedFor.current = channelId;
     // Never replace the settings dialog the user opened themselves.
     setTrackDialog((open) => open ?? "first-time");
-  }, [channelId, needAudio, needSubs]);
+  }, [channelId, needAudio]);
 
+  // Saved per channel (every device starts with it); the player switches as soon as it's reloaded, nothing restarts.
   async function saveTrackPrefs(choice: TrackChoice) {
-    const audioChanged = choice.audio !== undefined && choice.audio !== audio.data?.selected;
-    const subsChanged = choice.subtitles !== undefined && choice.subtitles !== subtitles.data?.selected;
     await api.setChannelTracks(channelId, choice);
-    await Promise.all([audio.reload(), subtitles.reload()]);
+    await audio.reload();
     setTrackDialog(null);
-    toast("Audio and subtitle preferences saved");
-    // The server restarted the shared stream only if something differs from what is playing; follow it.
-    if (liveRef.current && (audioChanged || subsChanged)) await watchLive();
+    toast("Audio preference saved");
   }
 
   return (
-    <section className="player-page">
-      <div className="detail-head">
-        <BackLink to={backTo} label={backTo.startsWith("/search") ? "search results" : "channels"} />
-        {channel.data && <ChannelLogo src={channel.data.logo} />}
-        <h1 className="page-title truncate">{name}</h1>
-        {hasTrackChoice && (
-          <button
-            type="button"
-            className="btn btn-ghost head-icon-btn"
-            onClick={() => setTrackDialog("settings")}
-            aria-label="Audio & subtitles"
-            title="Audio & subtitles"
+    <>
+    <PlayerShell
+      title={name}
+      logo={channel.data?.logo ?? null}
+      backTo={backTo}
+      backLabel={backTo.startsWith("/search") ? "search results" : "channels"}
+      notice={channel.error ? <p className="error">{channel.error}</p> : undefined}
+      video={live || paused ? video : null}
+      live
+      onTogglePlay={() => (live ? pauseLive() : void resumeLive())}
+      subtitle={onNow ? `${formatTime(onNow.start)} – ${formatTime(onNow.end)} · ${onNow.title}` : undefined}
+      topExtra={
+        showViewers ? (
+          <p className="viewers-pill" role="status">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18 14a6 6 0 0 1 4 5.6V21" />
+            </svg>
+            Also watched on {plural(otherViewers, "other device")}
+          </p>
+        ) : undefined
+      }
+      actions={
+        <>
+          {hasTrackChoice && (
+            <PlayerAction label="Audio" onClick={() => setTrackDialog("settings")}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
+                <circle cx="16" cy="6" r="2" />
+                <circle cx="10" cy="12" r="2" />
+                <circle cx="18" cy="18" r="2" />
+              </svg>
+            </PlayerAction>
+          )}
+          <PlayerAction
+            label="Record"
+            title={s?.recordingActive ? "A recording is in progress" : "Record"}
+            disabled={!!s?.recordingActive}
+            // The programme on now, or a manual hour when there's no guide data.
+            onClick={() =>
+              setRecordDefaults(onNow ? programmeDefaults(onNow) : { title: name, start: new Date(), durationMinutes: 60 })
+            }
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
-              <circle cx="16" cy="6" r="2" />
-              <circle cx="10" cy="12" r="2" />
-              <circle cx="18" cy="18" r="2" />
+              <circle cx="12" cy="12" r="8" />
+              <circle className="pc-rec-dot" cx="12" cy="12" r="4" />
             </svg>
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn btn-ghost head-icon-btn"
-          onClick={() => setRecordDefaults({ title: name, start: new Date(), durationMinutes: 60 })}
-          disabled={!!s?.recordingActive}
-          aria-label="Record"
-          title={s?.recordingActive ? "A recording is in progress" : "Record"}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="8" />
-            <circle className="head-rec-dot" cx="12" cy="12" r="4" />
-          </svg>
-        </button>
-      </div>
-      {channel.error && <p className="error">{channel.error}</p>}
-
-      <div className="player-slot">
+          </PlayerAction>
+        </>
+      }
+    >
         {playerSession ? (
           <>
             <VideoPlayer
               key={playerSession.sessionId}
               src={playerSession.playlistUrl}
               frozen={!live}
+              audio={trackPick(tracks, audio.data?.selected)}
+              onVideo={setVideo}
               overlay={
                 !live && failed ? (
                   <div className="card player-notice" role="alert">
@@ -245,14 +284,18 @@ export default function ChannelDetail() {
                       </div>
                     )}
                   </div>
+                ) : !live && paused && startingLive ? (
+                  <div className="card player-notice" role="status">
+                    <span className="spinner" aria-hidden="true" />
+                    <p>Starting live stream…</p>
+                  </div>
                 ) : undefined
               }
               onFatal={(_status, message) => {
-                // Someone (maybe another device) picked other audio or subtitles: the server restarted
+                // Someone (maybe another device) picked other audio: the server restarted
                 // the shared stream, so just re-join it instead of showing an error.
-                if (TRACKS_CHANGED.has(message)) {
+                if (message === AUDIO_CHANGED) {
                   void audio.reload();
-                  void subtitles.reload();
                   void watchLive();
                   return;
                 }
@@ -328,18 +371,7 @@ export default function ChannelDetail() {
             </div>
           </div>
         )}
-
-        {showViewers && (
-          <div className="player-meta">
-            <p className="viewers-pill" role="status">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18 14a6 6 0 0 1 4 5.6V21" />
-              </svg>
-              Also watched on {plural(otherViewers, "other device")}
-            </p>
-          </div>
-        )}
-      </div>
+    </PlayerShell>
 
       {liveError && (
         <ErrorDialog
@@ -350,13 +382,11 @@ export default function ChannelDetail() {
         />
       )}
 
-      {trackDialog === "first-time" && (needAudio || needSubs) && (
+      {trackDialog === "first-time" && needAudio && (
         <TrackPrefsDialog
           mode="first-time"
           channelName={name}
           audio={needAudio ? { tracks, selected: audio.data?.selected ?? 0 } : undefined}
-          subtitles={needSubs ? { tracks: subTracks, selected: subtitles.data?.selected ?? null } : undefined}
-          recordingHere={!!recordingHere}
           onSave={saveTrackPrefs}
           onClose={() => setTrackDialog(null)}
         />
@@ -366,8 +396,6 @@ export default function ChannelDetail() {
           mode="settings"
           channelName={name}
           audio={tracks.length > 1 ? { tracks, selected: audio.data?.selected ?? 0 } : undefined}
-          subtitles={subTracks.length > 0 ? { tracks: subTracks, selected: subtitles.data?.selected ?? null } : undefined}
-          recordingHere={!!recordingHere}
           onSave={saveTrackPrefs}
           onClose={() => setTrackDialog(null)}
         />
@@ -396,33 +424,6 @@ export default function ChannelDetail() {
       )}
 
 
-      <div className="section-head">
-        <h2>Programme guide</h2>
-      </div>
-      {epg.loading && !epg.data && (
-        <div className="loading-state" role="status">
-          <span className="spinner" aria-hidden="true" />
-          <span>Loading guide…</span>
-        </div>
-      )}
-      {epg.error && <p className="error">{epg.error}</p>}
-      {epg.data?.length === 0 && <p className="muted center">No guide data for this channel.</p>}
-      {epg.data && epg.data.length > 0 && (
-        <EpgList programmes={epg.data} onSelect={setSelectedProgramme} />
-      )}
-
-      {selectedProgramme && (
-        <ProgrammeDialog
-          channel={{ id: channelId, name, logo: channel.data?.logo ?? null }}
-          programme={selectedProgramme}
-          onClose={() => setSelectedProgramme(null)}
-          onRecord={() => {
-            setRecordDefaults(programmeDefaults(selectedProgramme));
-            setSelectedProgramme(null);
-          }}
-        />
-      )}
-
       {recordDefaults && (
         <ScheduleForm
           channel={{ id: channelId, name }}
@@ -431,6 +432,6 @@ export default function ChannelDetail() {
           onSaved={() => setRecordDefaults(null)}
         />
       )}
-    </section>
+    </>
   );
 }

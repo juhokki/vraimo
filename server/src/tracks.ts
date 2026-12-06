@@ -21,17 +21,24 @@ export interface SubtitleTrack {
   flags: string[];
 }
 
-/** Bitmap subtitle formats ffmpeg can decode and draw onto the video (teletext needs libzvbi, which our ffmpeg lacks). */
-export const BURNABLE_SUBTITLE_CODECS = new Set(["dvb_subtitle", "hdmv_pgs_subtitle", "dvd_subtitle"]);
+/**
+ * Subtitle formats offered to players: the live stream carries every subtitle stream as-is and players draw
+ * these themselves (ExoPlayer: DVB subtitles from MPEG-TS). Others, such as teletext, are carried but not offered.
+ */
+export const PLAYER_SUBTITLE_CODECS = new Set(["dvb_subtitle"]);
 
 export interface ParsedTracks {
   audio: AudioTrack[];
   subtitles: SubtitleTrack[];
+  /** The first video stream: codec ("h264") and profile ("High") as ffmpeg prints them, for the master playlist. */
+  video: { codec: string; profile: string | null } | null;
 }
 
 // e.g. "  Stream #0:2[0x102](swe): Audio: aac (LC) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp, 128 kb/s (visual impaired)"
 const STREAM_LINE = /^\s*Stream #0:\d+(?:\[0x[0-9a-f]+\])?(?:\(([^)]+)\))?: (Audio|Subtitle): ([^\s,(]+)(.*)$/i;
 const AUDIO_DETAILS = /^[^,]*(?:, \d+ Hz)?(?:, ([^,]+))?/;
+// e.g. "  Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(tv, bt709, top first), 1920x1080"
+const VIDEO_LINE = /^\s*Stream #0:\d+(?:\[0x[0-9a-f]+\])?(?:\([^)]+\))?: Video: ([^\s,(]+)(?: \(([^)]+)\))?/i;
 const DISPOSITION = /\((default|dub|original|comment|lyrics|karaoke|forced|hearing impaired|visual impaired|clean effects|descriptions|dependent)\)/gi;
 
 const language = (lang: string | undefined) => (lang && /^[a-z]{2,3}$/i.test(lang) ? lang.toLowerCase() : null);
@@ -53,13 +60,15 @@ export interface TrackParser {
 /** Collects the input's audio and subtitle streams from ffmpeg's startup output. */
 export function createTrackParser(): TrackParser {
   let buffer = "";
-  const found: ParsedTracks = { audio: [], subtitles: [] };
+  const found: ParsedTracks = { audio: [], subtitles: [], video: null };
   let sawInput = false;
   let done = false;
 
   const parseLine = (line: string): boolean => {
     if (/^\s*(Stream mapping:|Output #0)/.test(line)) return true;
     if (/^Input #0/.test(line)) sawInput = true;
+    const v = VIDEO_LINE.exec(line);
+    if (v && !found.video) found.video = { codec: v[1].toLowerCase(), profile: v[2] ?? null };
     const m = STREAM_LINE.exec(line);
     if (!m) return false;
     const [, lang, kind, codec, rest] = m;
@@ -124,18 +133,18 @@ export function resolveAudioIndex(channelId: number): number {
   return resolve(saved.tracks, saved.selectedIndex, saved.selectedLanguage) ?? 0;
 }
 
-/** The subtitle stream to burn into the channel's live video, or null for none. */
+/** The channel's saved subtitle track (among its subtitle streams, 0:s:N), or null for off. Players apply it. */
 export function resolveSubtitleIndex(channelId: number): number | null {
   const saved = channelSubtitles.get(channelId);
   if (!saved?.tracks?.length) return null;
   const index = resolve(saved.tracks, saved.selectedIndex, saved.selectedLanguage);
   const track = index === null ? undefined : saved.tracks.find((t) => t.index === index);
-  return track && BURNABLE_SUBTITLE_CODECS.has(track.codec) ? track.index : null;
+  return track && PLAYER_SUBTITLE_CODECS.has(track.codec) ? track.index : null;
 }
 
 /**
  * Whether the channel has a usable saved subtitle preference ("off" counts). A saved track the channel no
- * longer has (or that can't be burned in) counts as not chosen, so clients ask again (CHD-17). The saved
+ * longer has (or that players can't draw) counts as not chosen, so clients ask again (CHD-17). The saved
  * choice is kept, so it applies again if the track comes back.
  */
 export function subtitlesChosen(channelId: number): boolean {
@@ -153,9 +162,4 @@ export function audioChosen(channelId: number): boolean {
   if (!saved?.chosen) return false;
   if (!saved.tracks?.length) return true;
   return resolve(saved.tracks, saved.selectedIndex, saved.selectedLanguage) !== null;
-}
-
-/** True once the channel's audio layout has been seen (needed before recording a single chosen track). */
-export function knownAudioTracks(channelId: number): AudioTrack[] | null {
-  return channelAudio.get(channelId)?.tracks ?? null;
 }

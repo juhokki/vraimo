@@ -36,7 +36,6 @@ import androidx.navigation.compose.rememberNavController
 import app.vraimo.ui.LocalChromeHidden
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.vraimo.ui.LocalScreenPadding
-import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
 import app.vraimo.ui.common.liveStatusStore

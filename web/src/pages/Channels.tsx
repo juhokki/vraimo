@@ -63,7 +63,6 @@ export default function Channels() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const isDesktop = useIsDesktop();
-  const [refreshing, setRefreshing] = useState(false);
 
   const [favError, setFavError] = useState<string | null>(null);
   const [sections, setSections] = useState<Sections>(loadSections);
@@ -175,16 +174,6 @@ export default function Channels() {
     }
   }
 
-  async function refresh() {
-    setRefreshing(true);
-    try {
-      await api.channels({ refresh: true });
-      await Promise.all([categories.reload(), channels.reload()]);
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
   const activeName = categories.data?.find((c) => c.id === categoryId)?.name;
   const isFavorite = favIds.has(categoryId);
 
@@ -217,19 +206,6 @@ export default function Channels() {
       <aside className="category-panel">
         <div className="category-head">
           <h1 className="page-title">Categories</h1>
-          <button
-            type="button"
-            className={`btn btn-ghost refresh-btn${refreshing ? " spinning" : ""}`}
-            onClick={refresh}
-            disabled={refreshing}
-            aria-label="Refresh channels"
-            title="Refresh channels"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 11a8 8 0 1 0-2.34 5.66" />
-              <path d="M20 4v7h-7" />
-            </svg>
-          </button>
         </div>
         {categories.error && <p className="error">{categories.error}</p>}
         {categories.loading && !categories.data && (

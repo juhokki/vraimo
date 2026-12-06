@@ -7,7 +7,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -30,6 +33,29 @@ import kotlin.math.abs
 private val RETRY_DELAYS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
 private const val CONNECTION_LOST = "Connection to the stream was lost"
 
+/** What the custom player controls show. [paused] = the user paused (not just buffering). */
+data class PlayerUiState(
+    val paused: Boolean = true,
+    val positionMs: Long = 0,
+    /** 0 while unknown; grows while a recording is still being written. */
+    val durationMs: Long = 0,
+    val muted: Boolean = false,
+)
+
+/**
+ * An audio or subtitle track as the server lists it: its language (ISO 639-2, e.g. "fin") and its position among
+ * the tracks of that language (regular and hearing impaired, for example). Language and position, not the stream's
+ * index, because the player lists only the formats it can play and numbers renditions its own way.
+ */
+data class TrackPick(val language: String?, val ordinal: Int)
+
+/** The pick for track [index] of [tracks] (each with its index and language), or null when it isn't there. */
+fun <T> trackPick(tracks: List<T>, index: Int?, indexOf: (T) -> Int, languageOf: (T) -> String?): TrackPick? {
+    val track = tracks.firstOrNull { indexOf(it) == index } ?: return null
+    val language = languageOf(track)
+    return TrackPick(language, tracks.filter { languageOf(it) == language }.indexOf(track))
+}
+
 /** Why a stream failed; [explained] = the server gave a reason (4xx), so retrying won't help. */
 private data class Failure(val status: Int?, val message: String, val explained: Boolean)
 
@@ -43,7 +69,9 @@ class PlaybackController(
     private val http: OkHttpClient,
     private val scope: CoroutineScope,
 ) {
+    // Every subtitle track of the TS segments reaches the player (see MultiTrackHlsExtractorFactory).
     private val sourceFactory = HlsMediaSource.Factory(OkHttpDataSource.Factory(http))
+        .setExtractorFactory(MultiTrackHlsExtractorFactory())
 
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setHandleAudioBecomingNoisy(true)
@@ -67,8 +95,47 @@ class PlaybackController(
     private val _reconnecting = MutableStateFlow(false)
     val reconnecting: StateFlow<Boolean> = _reconnecting.asStateFlow()
 
+    private val _ui = MutableStateFlow(PlayerUiState())
+    val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
+
+    private fun publish() {
+        _ui.value = PlayerUiState(
+            paused = !player.playWhenReady,
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
+            muted = player.volume == 0f,
+        )
+    }
+
+    fun togglePlay() {
+        player.playWhenReady = !player.playWhenReady
+    }
+
+    fun seekTo(positionMs: Long) {
+        val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        player.seekTo(positionMs.coerceIn(0, duration))
+        publish()
+    }
+
+    fun skip(deltaMs: Long) = seekTo(player.currentPosition + deltaMs)
+
+    /** Mutes this player only; the level itself is the device's hardware volume. */
+    fun toggleMute() {
+        player.volume = if (player.volume == 0f) 1f else 0f
+        publish()
+    }
+
     init {
+        // The position moves without player events: refresh it twice a second while playing.
+        scope.launch {
+            while (true) {
+                delay(500)
+                if (player.isPlaying) publish()
+            }
+        }
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = publish()
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // Playing again: later hiccups get the full set of attempts.
                 if (isPlaying) {
@@ -88,7 +155,75 @@ class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) = handleError(error)
+
+            override fun onTracksChanged(tracks: Tracks) {
+                applyAudio(tracks)
+                applySubtitles(tracks)
+            }
         })
+    }
+
+    private var subtitles: TrackPick? = null
+
+    /**
+     * Which subtitles to show (spec CHD-15, PLY-09); null = off. Streams carry every DVB subtitle track and the
+     * player draws the chosen one, so this switches at once, without touching the stream. Applied again whenever
+     * the stream's tracks change (e.g. once they are known after starting).
+     */
+    fun setSubtitles(pick: TrackPick?) {
+        subtitles = pick
+        applySubtitles(player.currentTracks)
+    }
+
+    private var audio: TrackPick? = null
+
+    /**
+     * Which audio track to play (spec CHD-15, PLY-09); null = the stream's default. Streams carry every audio track
+     * as its own HLS rendition, so this switches at once, without touching the stream.
+     */
+    fun setAudio(pick: TrackPick?) {
+        audio = pick
+        applyAudio(player.currentTracks)
+    }
+
+    private fun applyAudio(tracks: Tracks) {
+        val options = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+            .flatMap { g -> (0 until g.length).map { g to it } }
+        val target = audio?.takeIf { options.size > 1 }?.let { pick ->
+            val language = pick.language?.let(Util::normalizeLanguageCode)
+            val candidates = if (language == null) options else options.filter { (g, i) ->
+                g.getTrackFormat(i).language?.let(Util::normalizeLanguageCode) == language
+            }
+            candidates.getOrNull(pick.ordinal) ?: candidates.firstOrNull()
+        }
+        val builder = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        if (target != null) builder.setOverrideForType(TrackSelectionOverride(target.first.mediaTrackGroup, target.second))
+        val params = builder.build()
+        if (params != player.trackSelectionParameters) player.trackSelectionParameters = params
+    }
+
+    private fun applySubtitles(tracks: Tracks) {
+        // HLS always lists CEA-608 closed captions too (usually empty); the subtitle streams are the other text tracks.
+        val captions = setOf(MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708)
+        val groups = tracks.groups.filter {
+            it.type == C.TRACK_TYPE_TEXT && it.isSupported && it.mediaTrackGroup.getFormat(0).sampleMimeType !in captions
+        }
+        val group = subtitles?.let { pick ->
+            val language = pick.language?.let(Util::normalizeLanguageCode)
+            val candidates = if (language == null) groups else groups.filter {
+                it.mediaTrackGroup.getFormat(0).language?.let(Util::normalizeLanguageCode) == language
+            }
+            candidates.getOrNull(pick.ordinal) ?: candidates.firstOrNull()
+        }
+        val builder = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (group == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+        }
+        val params = builder.build()
+        // Setting parameters reports the tracks again; only set them when something changes.
+        if (params != player.trackSelectionParameters) player.trackSelectionParameters = params
     }
 
     val positionSeconds: Double get() = player.currentPosition / 1000.0
@@ -122,6 +257,20 @@ class PlaybackController(
         src = null
         player.stop()
         player.clearMediaItems()
+    }
+
+    /**
+     * Pauses and stops loading, keeping the media item and the last frame on screen (paused live TV, spec
+     * CHD-19). Unlike a plain pause, the player no longer fetches the playlist, so the server can let the
+     * viewer go. Play again with [play].
+     */
+    fun freeze() {
+        generation++
+        recovering = false
+        _reconnecting.value = false
+        player.playWhenReady = false
+        player.stop()
+        publish()
     }
 
     fun release() {

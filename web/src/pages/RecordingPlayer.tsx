@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { api } from "../api";
-import BackLink from "../components/BackLink";
 import ErrorDialog from "../components/ErrorDialog";
-import StatusBadge from "../components/StatusBadge";
+import PlayerShell, { PlayerAction } from "../components/PlayerShell";
+import RecordingDetailsDialog from "../components/RecordingDetailsDialog";
+import TrackPrefsDialog from "../components/TrackPrefsDialog";
+import { trackPick } from "../trackPick";
 import VideoPlayer from "../components/VideoPlayer";
-import { formatBytes, formatClock, formatDateTime } from "../format";
+import { formatClock, formatDateTime } from "../format";
 import type { PlaybackSession } from "../types";
 import { useApi } from "../useApi";
 
@@ -38,6 +40,13 @@ export default function RecordingPlayer() {
   const [resumeAt, setResumeAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  // PLY-09: the recording's audio tracks, chosen for this playback (subtitles aren't offered on the web for now).
+  const tracks = useApi(() => api.recordingTracks(recordingId), [recordingId]);
+  const audioTracks = tracks.data?.audio ?? [];
+  const [audioChoice, setAudioChoice] = useState<number | null>(null);
+  const [showAudio, setShowAudio] = useState(false);
   const position = useRef(0);
   const lastSaved = useRef(0);
   const restarts = useRef(0);
@@ -70,18 +79,51 @@ export default function RecordingPlayer() {
   const r = recording.data;
 
   return (
-    <section className="player-page">
-      <div className="detail-head">
-        <BackLink to="/recordings" label="recordings" />
-        <h1 className="page-title truncate">{r?.title ?? "Recording"}</h1>
-      </div>
-
-      <div className="player-slot">
+    <>
+    <PlayerShell
+      title={r?.title ?? "Recording"}
+      backTo="/recordings"
+      backLabel="recordings"
+      subtitle={
+        r ? (
+          <>
+            {r.channelName} · {formatDateTime(r.startedAt)}
+            {session && r.status === "recording" && <> · Still recording</>}
+          </>
+        ) : undefined
+      }
+      video={session ? video : null}
+      seekable
+      actions={
+        <>
+          {audioTracks.length > 1 && (
+            <PlayerAction label="Audio" onClick={() => setShowAudio(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
+                <circle cx="16" cy="6" r="2" />
+                <circle cx="10" cy="12" r="2" />
+                <circle cx="18" cy="18" r="2" />
+              </svg>
+            </PlayerAction>
+          )}
+          {r && (
+            <PlayerAction label="Details" onClick={() => setShowDetails(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v6M12 7.5v.5" />
+              </svg>
+            </PlayerAction>
+          )}
+        </>
+      }
+    >
         {session ? (
           <VideoPlayer
             key={session.sessionId}
+            onVideo={setVideo}
             src={session.playlistUrl}
             startPosition={startPosition}
+            audio={trackPick(audioTracks, audioChoice)}
             onTimeUpdate={(t) => {
               position.current = t;
               // This session is really playing: later interruptions get their own automatic restarts.
@@ -138,7 +180,7 @@ export default function RecordingPlayer() {
             </div>
           </div>
         )}
-      </div>
+    </PlayerShell>
 
       {error && (
         <ErrorDialog
@@ -149,25 +191,26 @@ export default function RecordingPlayer() {
         />
       )}
 
-      {r && (
-        <div className="card recording-meta">
-          <div className="card-head">
-            <strong className="truncate">{r.title}</strong>
-            <StatusBadge status={r.status} />
-          </div>
-          <p className="muted">{r.channelName}</p>
-          <p>
-            {formatDateTime(r.startedAt)} · {formatBytes(r.sizeBytes)}
-          </p>
-          {session && r.status === "recording" && (
-            <p className="warn small">Still recording — playback follows the live file.</p>
-          )}
-          {r.retryCount > 0 && <p className="warn small">Stream reconnected {r.retryCount}×</p>}
-          <p className="muted small truncate" title={r.filePath}>
-            {r.fileName}
-          </p>
-        </div>
+      {showAudio && audioTracks.length > 1 && (
+        <TrackPrefsDialog
+          mode="settings"
+          channelName={r?.title ?? "Recording"}
+          audio={{ tracks: audioTracks, selected: audioChoice ?? audioTracks[0].index }}
+          onSave={async (choice) => {
+            if (choice.audio !== undefined) setAudioChoice(choice.audio);
+            setShowAudio(false);
+          }}
+          onClose={() => setShowAudio(false)}
+        />
       )}
-    </section>
+
+      {showDetails && r && (
+        <RecordingDetailsDialog
+          recording={r}
+          following={!!session && r.status === "recording"}
+          onClose={() => setShowDetails(false)}
+        />
+      )}
+    </>
   );
 }

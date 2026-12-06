@@ -8,6 +8,8 @@ import { HttpError } from "../http.js";
 import { PlaybackError, startPlayback, stopPlaybackForRecording } from "../playback.js";
 import { removeVod } from "../vod.js";
 import { partialPath } from "../recorder.js";
+import { probeMedia } from "../renditions.js";
+import { PLAYER_SUBTITLE_CODECS } from "../tracks.js";
 
 const router = Router();
 
@@ -37,6 +39,20 @@ router.get("/", (_req, res) => {
 
 router.get("/:id", (req, res) => {
   res.json(withFileInfo(getOr404(req.params.id)));
+});
+
+// The recording's audio tracks and the subtitle tracks players can draw (spec PLY-09), numbered like the playback
+// stream's renditions and subtitle streams. Players choose among them on the device.
+router.get("/:id/tracks", async (req, res) => {
+  const recording = getOr404(req.params.id);
+  const file = recording.status === "recording" ? partialPath(recording.filePath) : recording.filePath;
+  if (!fs.existsSync(file)) throw new HttpError(404, "Recording file not found");
+  try {
+    const media = await probeMedia(file);
+    res.json({ audio: media.audio, subtitles: media.subtitles.filter((t) => PLAYER_SUBTITLE_CODECS.has(t.codec)) });
+  } catch (err) {
+    throw new HttpError(500, `Could not read the recording: ${err instanceof Error ? err.message : String(err)}`);
+  }
 });
 
 // Full event history (starts, reconnects, stalls, throughput, errors), oldest first.

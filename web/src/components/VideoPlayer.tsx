@@ -1,5 +1,6 @@
 import Hls from "hls.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { TrackPick } from "../trackPick";
 
 /** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
@@ -17,6 +18,20 @@ interface Props {
   frozen?: boolean;
   /** Shown over the video, e.g. the caller's notice after a failure. */
   overlay?: ReactNode;
+  /** Receives the <video> element (null when it goes), so custom controls can drive it. */
+  onVideo?: (video: HTMLVideoElement | null) => void;
+  /** Audio rendition to play (spec CHD-15, PLY-09); null = the stream's default. Switches at once. */
+  audio?: TrackPick | null;
+}
+
+/** Switches hls.js to the picked audio rendition, if the stream has it. */
+function applyAudio(hls: Hls, pick: TrackPick | null | undefined) {
+  if (!pick) return;
+  const tracks = hls.audioTracks;
+  const candidates = pick.language === null ? tracks : tracks.filter((t) => t.lang === pick.language);
+  const track = candidates[pick.ordinal] ?? candidates[0];
+  const index = track ? tracks.indexOf(track) : -1;
+  if (index >= 0 && hls.audioTrack !== index) hls.audioTrack = index;
 }
 
 interface Failure {
@@ -41,8 +56,26 @@ async function describeFailure(src: string): Promise<Failure> {
   }
 }
 
-export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate, onEnded, frozen, overlay }: Props) {
+export default function VideoPlayer({
+  src,
+  startPosition,
+  onFatal,
+  onTimeUpdate,
+  onEnded,
+  frozen,
+  overlay,
+  onVideo,
+  audio,
+}: Props) {
+  const audioRef = useRef(audio);
+  audioRef.current = audio;
   const videoRef = useRef<HTMLVideoElement>(null);
+  const onVideoRef = useRef(onVideo);
+  onVideoRef.current = onVideo;
+  useEffect(() => {
+    onVideoRef.current?.(videoRef.current);
+    return () => onVideoRef.current?.(null);
+  }, []);
   const hlsRef = useRef<Hls | null>(null);
   const onFatalRef = useRef(onFatal);
   onFatalRef.current = onFatal;
@@ -154,6 +187,8 @@ export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate,
       if (!recovering) setReconnecting(false);
     });
     hls.on(Hls.Events.MANIFEST_PARSED, () => void autoplay());
+    // The audio renditions are known: play the chosen one.
+    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => applyAudio(hls, audioRef.current));
     hls.loadSource(src);
     hls.attachMedia(video);
     return () => {
@@ -162,6 +197,11 @@ export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate,
       hls.destroy();
     };
   }, [src, startPosition]);
+
+  // A new audio choice switches the rendition without reloading.
+  useEffect(() => {
+    if (hlsRef.current) applyAudio(hlsRef.current, audio);
+  }, [audio?.language, audio?.ordinal]);
 
   // Frozen: keep the picture but stop fetching and playing.
   useEffect(() => {
@@ -175,7 +215,6 @@ export default function VideoPlayer({ src, startPosition, onFatal, onTimeUpdate,
     <div className="player">
       <video
         ref={videoRef}
-        controls={!frozen}
         playsInline
         onTimeUpdate={onTimeUpdate ? (e) => onTimeUpdate(e.currentTarget.currentTime) : undefined}
         onEnded={onEnded}

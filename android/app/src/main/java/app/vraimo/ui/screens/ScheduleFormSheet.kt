@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.vraimo.data.ChannelRef
 import app.vraimo.data.LiveInfo
@@ -79,8 +81,8 @@ class ScheduleFormState(private val channel: ChannelRef, private val schedule: S
     /** Read-only: the programme title, the schedule's title, or the channel name for a manual recording. */
     val title: String = schedule?.title ?: defaults?.title ?: channel.name
     private val initialStart = schedule?.startTime?.toInstant() ?: defaults?.start ?: Instant.now()
+    // Start and end are set independently.
     var start by mutableStateOf(initialStart.toLocalMinute())
-        private set
     var end by mutableStateOf(
         initialStart.plusSeconds(60L * (schedule?.durationMinutes ?: defaults?.durationMinutes ?: 60)).toLocalMinute(),
     )
@@ -88,22 +90,18 @@ class ScheduleFormState(private val channel: ChannelRef, private val schedule: S
     var saving by mutableStateOf(false)
         private set
 
-    /** Moving the start moves the end with it, so the recording keeps its length. */
-    fun changeStart(value: LocalDateTime) {
-        end = end.plus(Duration.between(start, value))
-        start = value
-    }
-
     /** The input to save, or null (with [error] set) when a field is invalid (spec SF-04). */
     fun validInput(): ScheduleInput? {
-        val minutes = Duration.between(start, end).toMinutes()
+        // A start in the past means "now" (e.g. a programme that has already begun, or a dialog left open).
+        val startAt = maxOf(start.toInstant(), Instant.now())
+        val minutes = (Duration.between(startAt, end.toInstant()).seconds + 30) / 60
         error = when {
             minutes < 1 -> "End must be after start"
             minutes > MAX_MINUTES -> "Recording can be at most 24 hours"
             else -> null
         }
         if (error != null) return null
-        return ScheduleInput(channel.id, title.trim(), start.toInstant().toString(), minutes.toInt())
+        return ScheduleInput(channel.id, title.trim(), startAt.toString(), minutes.toInt())
     }
 
     /** Starts within a minute: needs the single provider connection right away. */
@@ -182,11 +180,7 @@ fun ScheduleFormSheet(
             if (form.title == channel.name) DialogSummary(channel.name) else DialogSummary(form.title, channel.name)
 
             Field("Start") {
-                DateTimePicker(
-                    value = form.start,
-                    onChange = form::changeStart,
-                    onNow = { form.changeStart(Instant.now().toLocalMinute()) },
-                )
+                DateTimePicker(value = form.start, onChange = { form.start = it })
             }
 
             Field("End") {
@@ -226,15 +220,15 @@ private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** A local date and time, to the minute: pickers on phones, steppers on TV. [onNow] adds a "Now" button. */
+/** A local date and time, to the minute: pickers on phones, steppers on TV. */
 @Composable
-private fun DateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)? = null) {
-    if (LocalIsTv.current) TvDateTimePicker(value, onChange, onNow) else PhoneDateTimePicker(value, onChange, onNow)
+private fun DateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
+    if (LocalIsTv.current) TvDateTimePicker(value, onChange) else PhoneDateTimePicker(value, onChange)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)?) {
+private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
@@ -243,7 +237,6 @@ private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         VButton(formatDate(instant), { pickDate = true }, Modifier.weight(1f))
         VButton(formatTime(instant), { pickTime = true }, Modifier.weight(0.6f))
-        if (onNow != null) VButton("Now", onNow)
     }
 
     if (pickDate) {
@@ -283,49 +276,49 @@ private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) 
     }
 }
 
-/** Remote-friendly date and time: day / hour / minute steppers. */
+/**
+ * Remote-friendly date and time: the day stepper on one row, the hour and minute steppers on the next. The
+ * labels have fixed widths, so the Start and End pickers line up.
+ */
 @Composable
-private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit, onNow: (() -> Unit)?) {
-    val instant = value.toInstant()
+private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Stepper(
-            label = formatDate(instant),
+            label = formatDate(value.toInstant()),
             onMinus = { onChange(value.minusDays(1)) },
             onPlus = { onChange(value.plusDays(1)) },
-            width = 280,
+            width = 150.dp,
+            what = "day",
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Stepper(
                 label = value.hour.toString().padStart(2, '0'),
                 onMinus = { onChange(value.minusHours(1)) },
                 onPlus = { onChange(value.plusHours(1)) },
+                width = 32.dp,
+                what = "hour",
             )
             Text(":", style = VType.SectionTitle)
             Stepper(
                 label = value.minute.toString().padStart(2, '0'),
                 onMinus = { onChange(value.minusMinutes(1)) },
                 onPlus = { onChange(value.plusMinutes(1)) },
+                width = 32.dp,
+                what = "minute",
             )
-            Muted(formatTime(instant))
-            if (onNow != null) VButton("Now", onNow)
         }
     }
 }
 
 @Composable
-private fun Stepper(
-    label: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    width: Int = 56,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Stepper(label: String, onMinus: () -> Unit, onPlus: () -> Unit, width: Dp, what: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         VButton(onClick = onMinus) {
-            androidx.compose.material3.Icon(VIcons.Minus, "Decrease")
+            androidx.compose.material3.Icon(VIcons.Minus, "Previous $what")
         }
-        Text(label, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = width.dp))
+        Text(label, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(width))
         VButton(onClick = onPlus) {
-            androidx.compose.material3.Icon(VIcons.Plus, "Increase")
+            androidx.compose.material3.Icon(VIcons.Plus, "Next $what")
         }
     }
 }

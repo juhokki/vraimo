@@ -84,8 +84,9 @@ enum class TrackDialogMode {
 }
 
 /**
- * The channel's "Audio & subtitles" dialog. Offers audio only when [audio] is given and subtitles only
- * when [subtitles] is given; [onSave] throws to show an error and keep the dialog open.
+ * The "Audio & subtitles" dialog of a channel (saved per channel) or a recording (this playback only; [channelName]
+ * is then the recording's title). Offers audio only when [audio] is given and subtitles only when [subtitles] is
+ * given; [onSave] throws to show an error and keep the dialog open.
  */
 @Composable
 fun TrackPrefsDialog(
@@ -93,7 +94,6 @@ fun TrackPrefsDialog(
     mode: TrackDialogMode,
     audio: Pair<List<AudioTrack>, Int>?,
     subtitles: Pair<List<SubtitleTrack>, Int?>?,
-    recordingHere: Boolean,
     onSave: suspend (TrackChoice) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -108,7 +108,8 @@ fun TrackPrefsDialog(
     VDialog(onDismiss = onClose, dismissable = !saving) {
         Text("Audio & subtitles", style = VType.DialogTitle)
         Column(
-            Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+            // Takes what's left after the title and buttons, so they stay on screen however many tracks there are.
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (firstTime) {
@@ -133,11 +134,6 @@ fun TrackPrefsDialog(
                     tracks.forEachIndexed { i, t ->
                         RadioRow(labels[i], audioChoice == t.index, enabled = !saving) { audioChoice = t.index }
                     }
-                    Muted(
-                        "Used for everyone watching and for recordings of this channel." +
-                            if (recordingHere) " Audio applies to the next recording." else "",
-                        style = VType.Small,
-                    )
                 }
             }
 
@@ -149,7 +145,6 @@ fun TrackPrefsDialog(
                     tracks.forEachIndexed { i, t ->
                         RadioRow(labels[i], subChoice == t.index, enabled = !saving) { subChoice = t.index }
                     }
-                    Muted("Subtitles are drawn into the picture for everyone watching this channel.", style = VType.Small)
                 }
             }
         }
@@ -203,7 +198,6 @@ private fun RadioRow(label: String, selected: Boolean, enabled: Boolean, onSelec
 
 /**
  * Programme details and the way to record it (spec section 6).
- * @param onOpenChannel shown as "Open channel" (guide only; null on the channel page).
  * @param recordingActive a recording is running: Record is disabled for a programme on now.
  */
 @Composable
@@ -214,7 +208,6 @@ fun ProgrammeDialog(
     recordingActive: Boolean,
     onRecord: () -> Unit,
     onClose: () -> Unit,
-    onOpenChannel: (() -> Unit)? = null,
 ) {
     val now = rememberNow()
     val isNow = programme.isOn(now)
@@ -244,7 +237,6 @@ fun ProgrammeDialog(
         }
         if (recordBlocked) Muted("A recording is in progress", style = VType.Small)
         DialogActions {
-            onOpenChannel?.let { VButton("Open channel", it) }
             VButton(
                 onClick = onRecord,
                 style = BtnStyle.Primary,

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { Recording } from "./db.js";
 import { HlsSession, playlistUrl } from "./hls.js";
+import { fileLayout, probeMedia } from "./renditions.js";
 import { partialPath } from "./recorder.js";
 import { enqueuePrepare, isPrepared, vodPlaylistUrl } from "./vod.js";
 
@@ -68,7 +69,14 @@ export async function startPlayback(
   const input = inProgress
     ? ["-follow", "1", "-rw_timeout", "180000000", "-i", `file:${source}`]
     : ["-i", `file:${source}`];
-  const session = new HlsSession("playback", input, (s, error) => {
+  // Every audio track as a rendition and the subtitles in the main segments, so players choose (spec PLY-09).
+  let layout;
+  try {
+    layout = fileLayout(await probeMedia(source));
+  } catch (err) {
+    throw new PlaybackError(`Could not read the recording: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const session = new HlsSession("playback", input, layout, (s, error) => {
     // A clean exit means conversion finished; keep serving the segments.
     if (error) {
       if (entries.get(recording.id)?.session === s) entries.delete(recording.id);

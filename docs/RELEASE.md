@@ -9,9 +9,9 @@ npm run build
 
 ## Android
 
-android/app/build.gradle.kts:17-18: raise versionCode (it must go up every release) and set versionName to X.X.X
+android/app/build.gradle.kts:17-18: raise versionCode by one and set versionName to X.X.X
 
-```
+```bat
 cd android
 set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
 gradlew.bat assembleRelease
@@ -19,7 +19,7 @@ gradlew.bat assembleRelease
 
 ## Docs
 
-docs/index.html: update the version badge ("Version X.X.X is out") on the GitHub Pages site
+docs/index.html: Update the version badge ("Version X.X.X is out") on the GitHub Pages site
 
 ## Tag release
 

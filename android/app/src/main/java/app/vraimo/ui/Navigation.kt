@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -85,6 +87,9 @@ val LocalScreenPadding = compositionLocalOf { PaddingValues() }
 
 /** Set while a screen shows full-screen video, so the shell hides its navigation. */
 val LocalChromeHidden = compositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
+
+/** TV: bumped each time Channels is picked in the drawer, so the page goes back to its category list (spec CH-06). */
+val LocalChannelsReset = compositionLocalOf<State<Int>> { mutableIntStateOf(0) }
 
 @Composable
 fun HideChrome(hidden: Boolean) {

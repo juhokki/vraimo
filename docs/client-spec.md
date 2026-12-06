@@ -27,7 +27,8 @@ client disagree, raise it and fix one of them.
 7. [Schedules page](#7-schedules-page)
 8. [Recordings page](#8-recordings-page)
 9. [Recording player page](#9-recording-player-page)
-10. [Server rules for clients](#server-rules-for-clients)
+10. [Player controls](#10-player-controls)
+11. [Server rules for clients](#server-rules-for-clients)
 
 ---
 
@@ -44,7 +45,8 @@ client disagree, raise it and fix one of them.
 - [ ] **APP-04 Recording banner.** While a recording is running, every page shows a banner:
   "Recording ‹title› · ‹channel›". The channel name is left out when it equals the title. The banner has a
   "Watch recording" button that opens the [recording player](#9-recording-player-page). Hide the banner on
-  that recording's own player page.
+  that recording's own player page. On clients whose player pages fill the whole screen (Android), the
+  banners (APP-04, APP-05) are not shown on the channel and recording player pages.
 - [ ] **APP-05 Live banner.** When live TV is being watched on another device (`live.others > 0`) and this
   client is not playing that channel, every page shows "‹channel› is being watched on another device" with
   a "Join" button. Join opens the [channel page](#4-channel-page) and starts playback.
@@ -114,17 +116,17 @@ Categories and a programme guide for the channels in the selected category.
   (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
 - [ ] **CH-06 Small screens and TV.** The category list and the guide are separate views. Opening a
   category is a navigation step, so the system Back button and the back button in the guide header both
-  return to the list. On TV, opening a category moves focus to the first channel, pressing Left past the
+  return to the list. On TV, Right on a category opens it like OK, opening a category moves focus to the first channel, pressing Left past the
   guide's left edge (the channel column or the header's back button) also returns to the list, and
-  returning puts focus back on the category that was open.
+  returning puts focus back on the category that was open. Picking Channels in the TV navigation always
+  shows the category list, even when a guide was open (also when Channels is already the current page).
 - [ ] **CH-07 Large screens** (not TV). The list and the guide are side by side. With no category chosen, open the
   first favorite, or the first category if there are no favorites.
 - [ ] **CH-08 Returning to the page.** Coming back (Back) from a channel opened from the guide restores the
-  selected category. On large screens it also scrolls the list to that category in the section it was
-  picked from: Favorites or All categories.
-- [ ] **CH-09 Refresh.** A refresh button reloads the channel list from the provider
-  (`GET /api/channels?refresh=true`), then reloads the categories and the current category's channels. It
-  shows that it is busy and can't be pressed again until done.
+  selected category, and the guide's scroll position (vertical and horizontal) where it was left. On TV,
+  focus returns to the guide cell that had it (the channel or the programme); if that programme has left the
+  guide meanwhile, to its channel. The same applies to the search results page. On large screens it also scrolls the category list to that category
+  in the section it was picked from: Favorites or All categories.
 - [ ] **CH-10 States.** Show "Loading categories…", "Loading channels…", the error message on failure, and
   "No channels in this category" when a category is empty.
 
@@ -137,7 +139,6 @@ Categories and a programme guide for the channels in the selected category.
 - [ ] **CH-12 Programmes.** Each programme shows its title and time range ("20:00 – 21:00") and is sized to
   its length. The programme on now is highlighted, with a progress bar. A "now" line marks the current
   time. Everything updates every minute.
-- [ ] **CH-13 Jump to now.** A "Now" button scrolls the timeline back to the current time.
 - [ ] **CH-14 Loading guide data.** As soon as a category's channel list arrives, load guide data for all
   its channels, in batches of at most 50 (`GET /api/epg?ids=`) requested one after another in list order,
   so the top rows come first. Skip channels loaded less than 15 minutes ago, and load each channel's data
@@ -150,28 +151,40 @@ Categories and a programme guide for the channels in the selected category.
 - [ ] **CH-17 Opening a channel.** Choosing a channel name, or the programme on now, opens the
   [channel page](#4-channel-page) and starts live playback.
 - [ ] **CH-18 Later programmes.** Choosing a programme that hasn't started opens the
-  [programme dialog](#6-programme-dialog), including its "Open channel" button ([PD-04](#6-programme-dialog)).
+  [programme dialog](#6-programme-dialog). The channel itself is opened from its name in the first column.
+- [ ] **CH-19 Up and down on TV.** From a programme, Up/Down moves to the next channel's programme at the
+  same time: from a programme on now, to the programme on now; otherwise to the programme overlapping it
+  that starts closest to it. If there is none (a gap, nothing on now, or no guide data), focus goes to that
+  channel's name and the timeline stays where it was. From a channel name, Up/Down moves between names.
 
 ## 4. Channel page
 
-Live TV for one channel, its audio and subtitle choices, and its programme guide.
+Live TV for one channel and its audio and subtitle choices. The page is only the video player with the
+[player controls](#10-player-controls); it has no programme list (the channel's programmes are in the
+Channels guide). On the web, the app's top bar stays and the page is a header row (back button, channel
+logo and name) with the video filling the rest of the window. Clients without a top bar (Android) fill the
+whole screen with the video, immersive and in landscape on phones.
 
-### Header
+### Controls
 
-- [ ] **CHD-01 Header.** The header has a back button, the channel logo and name, an "Audio & subtitles"
-  settings button ([CHD-14](#4-channel-page)) and a "Record" button.
+- [ ] **CHD-01 Controls.** Besides the common [player controls](#10-player-controls):
+  - The title is the channel logo and name, and the subtitle the programme on now ("20:00 – 21:00 ·
+    Title"), when there is guide data.
   - Back returns to the Channels page. If the channel was opened from the guide, the same category and
     section are selected again ([CH-08](#3-channels-page)). If it was opened from the
     [search results page](#2-channel-search) (SRCH-07), Back returns there instead. From search or the live
     banner, the Channels page opens with its default selection.
-  - "Record" opens the [Record dialog](#5-record-dialog) for a manual recording: title = channel name,
-    start = now, 60 minutes. It is disabled while any recording is running, with "A recording is in
-    progress" as the explanation.
+  - Actions: "Audio & subtitles" ([CHD-14](#4-channel-page)) and "Record". Record opens the
+    [Record dialog](#5-record-dialog) filled in for the programme on now ([SF-02](#5-record-dialog)), or for
+    a manual recording when there is no guide data: title = channel name, start = now, 60 minutes. It is
+    disabled while any recording is running, with "A recording is in progress" as the explanation.
+  - No seek bar. While playing, a "Live" badge leads the top bar, before the programme on now. Pausing
+    releases the stream ([CHD-19](#4-channel-page)).
 
 ### Player area
 
 - [ ] **CHD-02 Preview.** When not playing, the player area shows the channel logo, a play button, a "LIVE"
-  badge and the title of the programme on now. Play starts live TV.
+  badge and the title of the programme on now. Play starts live TV. The controls' actions stay available.
 - [ ] **CHD-03 Autoplay.** When the page is opened from the guide, from search or from the live banner,
   start live TV automatically once the live status is known, unless a recording is running.
   - Don't restart if this client is already playing this channel.
@@ -192,7 +205,7 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 - [ ] **CHD-07 Leaving.** Leaving the page or switching channel sends `DELETE /api/live/:sessionId` for
   this client's viewer only. Other devices keep watching.
 - [ ] **CHD-08 Other viewers.** While playing, if other devices watch the same channel, show "Also watched
-  on N other device(s)".
+  on N other device(s)" in the top bar of the controls.
 - [ ] **CHD-09 Recording on another channel.** While a recording runs on a different channel, the play
   button is disabled and the caption reads "Live TV is unavailable while a recording is in progress".
 - [ ] **CHD-10 Recording on this channel.** While a recording runs on this channel and live TV isn't
@@ -211,8 +224,9 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
     when the recording ends, when live TV starts again, or when the user switches channel. It must not come
     back for a later recording.
 - [ ] **CHD-12 Stream restarted for new tracks.** If the player gets 410 with the reason
-  `Audio track changed` or `Subtitles changed` (someone, maybe on another device, changed the channel's
-  tracks), load the track lists again and rejoin silently with CHD-04. Don't show an error.
+  `Audio track changed` (the channel's audio tracks changed while the stream ran, so the server restarted it
+  with the new ones), load the track lists again and rejoin silently with CHD-04. Don't show an error.
+  Choosing audio or subtitles never restarts the stream (CHD-15).
 - [ ] **CHD-13 Other stream failures.** When the player hits an error it can't recover from itself, fetch
   the playlist URL to ask the server why (this also keeps the viewer alive).
   - **The server gives a reason** (a 4xx answer, e.g. `Taken over by another device`,
@@ -228,22 +242,27 @@ Live TV for one channel, its audio and subtitle choices, and its programme guide
 
 ### Audio and subtitles
 
-Audio and subtitles are chosen in a settings dialog, not with controls next to the video. Below the video
-there is only the "Also watched" note ([CHD-08](#4-channel-page)).
+Audio and subtitles are chosen in a settings dialog, opened from a button in the player controls. The live
+stream carries every audio track of the channel as its own HLS audio rendition (listed in the master playlist)
+and every subtitle track as DVB subtitles, so each player plays the chosen ones itself.
+Android offers subtitles; the web doesn't for now (browsers can't draw DVB subtitles), so there the button and
+dialog are about audio only and are called "Audio".
 
-- [ ] **CHD-14 Settings button.** A settings button in the header ("Audio & subtitles") opens the settings
-  dialog. Show it only when the channel has a choice: more than one audio track
-  (`GET /api/channels/:id/audio`) or any subtitle tracks (`GET /api/channels/:id/subtitles`). Tracks are
-  known only after the channel has been played once.
+- [ ] **CHD-14 Settings button.** An "Audio & subtitles" button ("Audio" on the web) in the controls' actions
+  opens the settings dialog. Show it only when the channel has a choice: more than one audio track
+  (`GET /api/channels/:id/audio`) or, on Android, any subtitle tracks (`GET /api/channels/:id/subtitles`).
+  Tracks are known only after the channel has been played once.
 - [ ] **CHD-15 Settings dialog.** The "Audio & subtitles" dialog starts with the current choices. It has:
-  - **Audio** (when there is more than one track): one choice per track. Explain that the audio is used for
-    everyone watching and for recordings of this channel. While this channel is being recorded, add
-    "Audio applies to the next recording".
-  - **Subtitles** (when there are any): "Off" plus one choice per track. Explain that subtitles are drawn
-    into the live picture for everyone watching this channel.
-  - "Save" stores both in one request (`PUT /api/channels/:id/tracks`), closes the dialog and shows the
-    toast "Audio and subtitle preferences saved". The server restarts a live stream whose tracks changed;
-    if this client is playing and its choice differs from what is playing, rejoin with CHD-04.
+  - **Audio** (when there is more than one track): one choice per track.
+  - **Subtitles** (Android, when there are any; never on the web): "Off" plus one choice per track.
+  - "Save" stores the choices in one request (`PUT /api/channels/:id/tracks`), closes the dialog and shows
+    the toast "Audio and subtitle preferences saved" ("Audio preference saved" on the web).
+  - **Audio and subtitles** apply at once in this client's player, without restarting the stream: play the
+    saved audio (`selected` from `GET /api/channels/:id/audio`) and show the saved subtitles (`selected`
+    from `GET /api/channels/:id/subtitles`, or none when null) whenever the stream's tracks are known. Find
+    each in the stream by language and by its position among the channel's tracks of that language
+    (ignoring closed-caption tracks). The choice is saved per channel, so other devices start with it the
+    next time they play the channel; devices already watching keep theirs.
   - "Cancel", Escape, Back and tapping outside close the dialog without saving. A failed save shows the
     error in the dialog and keeps it open.
 - [ ] **CHD-16 Track names.** Derive names from the track's language code and flags:
@@ -255,36 +274,31 @@ there is only the "Also watched" note ([CHD-08](#4-channel-page)).
   - Join the parts with " · ". Number duplicate names: "Finnish (1)", "Finnish (2)".
 - [ ] **CHD-17 First-time question.** The first time a channel has a real choice (more than one audio
   track, or subtitles) and no saved preference (`chosen: false`), open the same dialog by itself, once per
-  visit. The server also reports `chosen: false` when the saved audio or subtitle track is no longer on
-  the channel, so the question comes back then. It asks only about the kinds without a saved preference, says that the choice is saved for this
+  visit (on the web, only for audio). The server also reports `chosen: false` when the saved audio or
+  subtitle track is no longer on the channel, so the question comes back then. It asks only about the kinds without a saved preference, says that the choice is saved for this
   channel on all devices and can be changed later with the settings button, and has "Not now" instead of
   "Cancel". Saving works as in CHD-15.
 - [ ] **CHD-18 Busy state.** While saving, the save button shows "Saving…" and the dialog's buttons and
   choices can't be used.
-
-### Programme list
-
-- [ ] **CHD-19 Guide.** List the channel's coming programmes (`GET /api/epg/:channelId`) under day headings
-  ("Tuesday 3 Dec"). Each shows its time range, title and description, cut to two lines. Mark the
-  programme on now with "Now" and a progress bar. The list has no buttons of its own: each programme is
-  selectable as a whole.
-- [ ] **CHD-20 Programme details.** Choosing any programme, including the one on now, opens the
-  [programme dialog](#6-programme-dialog) without "Open channel", since the channel is already open.
-  Recording a programme goes through that dialog's "Record" button.
-- [ ] **CHD-21 States.** Show "Loading guide…", the error message on failure, and "No guide data for this
-  channel." when there is none.
+- [ ] **CHD-19 Pausing.** Pausing live TV releases the stream: this client's viewer leaves the server as on
+  leaving (CHD-07), the player stops loading, and the last frame stays on screen with the controls showing
+  Play. The server stops the stream if nobody else is watching. Play restarts it like the play button does:
+  fetch the live status first; if a recording is now running, drop the paused picture and show the page as
+  CHD-09/CHD-10 describe; otherwise start live TV with CHD-04, so another device on another channel is asked
+  about first (CHD-05) and errors show as in CHD-06. Playback resumes at the live edge, not where it was
+  paused. Show "Starting live stream…" over the picture while restarting.
 
 ## 5. Record dialog
 
-Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-channel-page)), the
+Creates or edits a schedule. It is opened from the channel page's Record button ([CHD-01](#4-channel-page)), the
 [programme dialog](#6-programme-dialog) ([PD-03](#6-programme-dialog)) and Schedules → Edit
 ([SCH-03](#7-schedules-page)).
 
 - [ ] **SF-01 Fields.**
   - Title and channel name: shown, not editable. The title is the programme title, the schedule's title
     in edit mode, or the channel name for a manual recording ([CHD-01](#4-channel-page)).
-  - Start: a date and time in local time, with a "Now" button. Changing the start moves the end by the
-    same amount, so the recording keeps its length.
+  - Start: a date and time in local time. Start and End are independent: changing
+    one never changes the other.
   - End: a date and time in local time. It starts at the start plus the default length: 60 minutes for a
     manual recording, the programme's end (SF-02) or the schedule's duration (SF-03).
   - The save button has focus when the dialog opens, so Enter or OK saves the suggested times at once.
@@ -296,8 +310,9 @@ Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-c
   schedule's values. Saving sends `PUT /api/schedules/:id`; a new schedule sends `POST /api/schedules`.
   Send the start as an ISO 8601 time with a time-zone offset.
 - [ ] **SF-04 Checks before saving.** Reject an invalid start ("Enter a valid start time") or end ("Enter a
-  valid end time"), an end that isn't at least a minute after the start ("End must be after start"), and a
-  recording longer than 1440 minutes ("Recording can be at most 24 hours").
+  valid end time"). A start in the past is saved as the current time. Then reject an end that isn't at
+  least a minute after that start ("End must be after start") and a recording longer than 1440 minutes
+  ("Recording can be at most 24 hours").
 - [ ] **SF-05 Server rejections.** Show them in the dialog and keep it open. Examples: start more than a
   minute in the past ("Start time is in the past"), overlapping another schedule ("Overlaps with "‹title›"
   (only one recording at a time)"), unknown channel, editing a schedule that is no longer scheduled.
@@ -312,7 +327,7 @@ Creates or edits a schedule. It is opened from the channel header ([CHD-01](#4-c
 ## 6. Programme dialog
 
 Details of one programme, and the way to record it. Opened from the guide on the Channels page
-([CH-18](#3-channels-page)) and from the programme list on the channel page ([CHD-20](#4-channel-page)).
+([CH-18](#3-channels-page)) and the search results page ([SRCH-07](#2-channel-search)).
 
 - [ ] **PD-01 Content.** The channel logo and name, the programme title, the full date and time ("Tuesday
   3 Dec · 20:00 – 21:00") and the description, if there is one, in full.
@@ -321,8 +336,7 @@ Details of one programme, and the way to record it. Opened from the guide on the
 - [ ] **PD-03 Record.** "Record" closes this dialog and opens the [Record dialog](#5-record-dialog) filled
   in for the programme ([SF-02](#5-record-dialog)). It is disabled for a programme on now while a recording
   is running, with "A recording is in progress" as the explanation.
-- [ ] **PD-04 Open channel.** From the Channels page guide only: "Open channel" opens the
-  [channel page](#4-channel-page) and starts live playback. It is not shown on the channel page.
+- [ ] **PD-04 Actions.** "Record" is the dialog's only action; there is no "Open channel" button.
 - [ ] **PD-05 Closing.** A close button, Escape, Back and tapping outside close the dialog.
 
 ## 7. Schedules page
@@ -371,7 +385,14 @@ Details of one programme, and the way to record it. Opened from the guide on the
 
 ## 9. Recording player page
 
-- [ ] **PLY-01 Header.** A back button to Recordings and the recording's title.
+Like the channel page, the page is only the video player with the [player controls](#10-player-controls):
+on the web a header row (back button and title) above the video, elsewhere the whole screen.
+
+- [ ] **PLY-01 Controls.** Besides the common [player controls](#10-player-controls): the title is the
+  recording's title, and the subtitle its channel and start ("YLE TV1 · Tue 3 Dec, 20:00"), plus "Still
+  recording" while playback follows a recording in progress. Back returns to Recordings. A seek bar, ±10 s
+  buttons and the position and duration ("12:34 / 1:02:10"); the duration grows while the recording is in
+  progress. The only action is "Details" (PLY-08).
 - [ ] **PLY-02 Start playback.** Send `POST /api/recordings/:id/play` and play the returned `playlistUrl`
   with an HLS player. Show "Preparing playback…" while waiting. Starting can take up to about 20 seconds
   for a recording that has only just begun.
@@ -382,8 +403,9 @@ Details of one programme, and the way to record it. Opened from the guide on the
 - [ ] **PLY-04 Start position.** Playback starts exactly at the requested position: the beginning, or the
   resume point. A recording in progress has a growing playlist that many players treat as live; it must
   not jump to the newest part.
-- [ ] **PLY-05 Watching while recording.** While the recording's status is recording, show "Still
-  recording — playback follows the live file." Playback keeps following new material as it is recorded.
+- [ ] **PLY-05 Watching while recording.** While the recording's status is recording, say so in the
+  subtitle and in the details ("Still recording — playback follows the live file."). Playback keeps
+  following new material as it is recorded.
 - [ ] **PLY-06 Recording finishes while watching.** Playback continues without interruption to the end of
   what was recorded, because the server closes the playlist. The "Still recording" note disappears when
   the details refresh (PLY-08).
@@ -393,8 +415,41 @@ Details of one programme, and the way to record it. Opened from the guide on the
   with the same retries as live TV ([CHD-13](#4-channel-page)). After 3 failed restarts, when reconnecting
   gives up, or for other errors, show a "Playback error" dialog with the reason and "Try again", and a
   play button to retry from the same position.
-- [ ] **PLY-08 Details.** Below the player, show the title, a status badge, the channel, the start time,
-  the size, reconnects ("Stream reconnected N×") and the file name. Refresh them every 15 seconds.
+- [ ] **PLY-08 Details.** The "Details" action opens a dialog with the title, a status badge, the
+  channel, the start time, the size, reconnects ("Stream reconnected N×"), the error (if any) and the file
+  name. Refresh the details every 15 seconds.
+- [ ] **PLY-09 Audio and subtitles.** Recordings keep every audio and subtitle track, and playback carries them
+  like live TV (one audio rendition per track, DVB subtitles). The recording's tracks come from
+  `GET /api/recordings/:id/tracks` (`{ audio, subtitles }`, with subtitles only in formats players draw).
+  When there is more than one audio track, or (Android) any subtitles, an "Audio & subtitles" action ("Audio"
+  on the web) opens the CHD-15 dialog with the recording's title, starting with the current choices: the
+  first audio track and subtitles off. "Save" applies the choice in the player at once, for this playback
+  only; nothing is saved on the server. On TV the Menu key also opens it.
+
+## 10. Player controls
+
+Custom controls drawn over the video, shared by the [channel page](#4-channel-page) and the
+[recording player](#9-recording-player-page). The platform's built-in video controls are not used.
+
+- [ ] **PC-01 Layout.** A top bar with Back, the title and a subtitle (on the web, Back and the title are
+  in the page header, and the top bar shows only the subtitle and extras until browser fullscreen). A
+  bottom bar with play/pause, mute (plus a volume slider where there is a pointer; phones and TVs use their
+  hardware volume), the page's own items (CHD-01, PLY-01), the page's actions on the right, and on the web
+  a fullscreen toggle. Both bars sit on dark gradients over the video.
+- [ ] **PC-02 Nothing playing.** While no video plays (preview, notices, prompts), the bars stay visible with
+  Back and the actions, but without the playback buttons.
+- [ ] **PC-03 Hiding.** While playing, the controls fade out after 3 seconds without interaction, and the
+  mouse cursor hides with them. They stay visible while paused, while the pointer is over them or a slider
+  is being dragged.
+- [ ] **PC-04 Showing.** Pointer movement, any key, or a tap shows them. A tap while they are visible hides
+  them (touch). A mouse click on the video plays or pauses, and a double click toggles fullscreen (web).
+- [ ] **PC-05 Keyboard (web).** Space or K play/pause, M mute, F fullscreen, and ←/→ skip 10 seconds where
+  there is a seek bar. Not while typing in a field or while a dialog is open.
+- [ ] **PC-06 Remote (TV).** Focus starts on play/pause. While the controls are hidden, OK pauses (or resumes)
+  playback and shows the controls; any other key only shows them. On the seek bar, Left and Right skip 10 seconds. Back first hides visible controls,
+  then leaves the page.
+- [ ] **PC-07 Dialogs.** Opening a dialog from the controls (Audio & subtitles, Record, Details) leaves
+  browser fullscreen first, so the dialog is visible.
 
 ---
 
@@ -426,7 +481,7 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
   - `recordingActive`, `recordingChannelId`, `recordingId`
   - `recording`: `{ recordingId, channelId, channelName, scheduleId, title, startTime, endTime }` or null
   - `liveChannelId`
-  - `live`: `{ channelId, channelName, viewers, others, watching, audioIndex, subtitleIndex }` or null.
+  - `live`: `{ channelId, channelName, viewers, others, watching }` or null.
     `others` and `watching` are worked out from the `X-Client-Id` of the request.
 
 ### Stream stop reasons

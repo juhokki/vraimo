@@ -1,9 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audioChosen, BURNABLE_SUBTITLE_CODECS, resolveAudioIndex, resolveSubtitleIndex, subtitlesChosen } from "../tracks.js";
+import { audioChosen, PLAYER_SUBTITLE_CODECS, resolveAudioIndex, resolveSubtitleIndex, subtitlesChosen } from "../tracks.js";
 import { channelAudio, channelSubtitles } from "../db.js";
 import { HttpError } from "../http.js";
-import { AUDIO_CHANGED, restartLiveMedia, SUBTITLES_CHANGED } from "../live.js";
 import { getCategories, getChannels } from "../xtream.js";
 
 const router = Router();
@@ -11,7 +10,6 @@ const router = Router();
 const querySchema = z.object({
   categoryId: z.string().max(50).optional(),
   search: z.string().max(200).optional(),
-  refresh: z.enum(["true", "false"]).optional(),
 });
 
 async function fromSource<T>(fn: () => Promise<T>): Promise<T> {
@@ -23,14 +21,13 @@ async function fromSource<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-router.get("/categories", async (req, res) => {
-  const refresh = req.query.refresh === "true";
-  res.json(await fromSource(() => getCategories(refresh)));
+router.get("/categories", async (_req, res) => {
+  res.json(await fromSource(() => getCategories()));
 });
 
 router.get("/channels", async (req, res) => {
   const q = querySchema.parse(req.query);
-  let channels = await fromSource(() => getChannels(q.refresh === "true"));
+  let channels = await fromSource(() => getChannels());
   if (q.categoryId) channels = channels.filter((c) => c.categoryId === q.categoryId);
   const search = q.search?.trim().toLowerCase();
   if (search) channels = channels.filter((c) => c.name.toLowerCase().includes(search));
@@ -51,41 +48,42 @@ router.get("/channels/:id/audio", (req, res) => {
   res.json({ tracks: saved?.tracks ?? null, selected: resolveAudioIndex(id), chosen: audioChosen(id) });
 });
 
-// The selection is per channel and shared: it applies to live TV (restarted for everyone) and to new recordings.
+// Saved per channel: the audio every device starts with. Live TV carries every audio track and each player picks
+// its own, so changing it never restarts the stream; recordings keep every track.
 router.put("/channels/:id/audio", async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const { index } = z.object({ index: z.number().int().min(0) }).parse(req.body);
   const track = channelAudio.get(id)?.tracks?.find((t) => t.index === index);
   if (!track) throw new HttpError(400, "Unknown audio track for this channel");
   channelAudio.select(id, index, track.language);
-  await restartLiveMedia(id, AUDIO_CHANGED);
   res.status(204).end();
 });
 
-// Only bitmap formats that can be drawn onto the video are offered (teletext needs an ffmpeg with libzvbi).
-const burnable = (id: number) => channelSubtitles.get(id)?.tracks?.filter((t) => BURNABLE_SUBTITLE_CODECS.has(t.codec)) ?? null;
+// Only the formats players draw themselves are offered (DVB subtitles); the stream carries all of them.
+const playable = (id: number) => channelSubtitles.get(id)?.tracks?.filter((t) => PLAYER_SUBTITLE_CODECS.has(t.codec)) ?? null;
 
 router.get("/channels/:id/subtitles", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
-  res.json({ tracks: burnable(id), selected: resolveSubtitleIndex(id), chosen: subtitlesChosen(id) });
+  res.json({ tracks: playable(id), selected: resolveSubtitleIndex(id), chosen: subtitlesChosen(id) });
 });
 
-// Like audio, per channel and shared: subtitles are burned into the live picture for everyone watching.
+// Saved per channel, so every device starts with it. The live stream carries every subtitle track and each
+// player shows the one chosen on its device, so changing it never restarts the stream for others.
 router.put("/channels/:id/subtitles", async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const { index } = z.object({ index: z.number().int().min(0).nullable() }).parse(req.body);
   if (index === null) {
     channelSubtitles.select(id, null, null);
   } else {
-    const track = burnable(id)?.find((t) => t.index === index);
+    const track = playable(id)?.find((t) => t.index === index);
     if (!track) throw new HttpError(400, "Unknown subtitle track for this channel");
     channelSubtitles.select(id, index, track.language);
   }
-  await restartLiveMedia(id, SUBTITLES_CHANGED);
   res.status(204).end();
 });
 
-// Saves audio and subtitle preferences together (first-time prompt), restarting the live stream only once.
+// Saves audio and subtitle preferences together (settings dialog, first-time prompt). Nothing restarts: players
+// switch by themselves.
 router.put("/channels/:id/tracks", async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const body = z
@@ -93,12 +91,11 @@ router.put("/channels/:id/tracks", async (req, res) => {
     .parse(req.body);
   const audioTrack = body.audio === undefined ? undefined : channelAudio.get(id)?.tracks?.find((t) => t.index === body.audio);
   if (body.audio !== undefined && !audioTrack) throw new HttpError(400, "Unknown audio track for this channel");
-  const subtitleTrack = typeof body.subtitles === "number" ? burnable(id)?.find((t) => t.index === body.subtitles) : undefined;
+  const subtitleTrack = typeof body.subtitles === "number" ? playable(id)?.find((t) => t.index === body.subtitles) : undefined;
   if (typeof body.subtitles === "number" && !subtitleTrack) throw new HttpError(400, "Unknown subtitle track for this channel");
 
   if (audioTrack) channelAudio.select(id, audioTrack.index, audioTrack.language);
   if (body.subtitles !== undefined) channelSubtitles.select(id, subtitleTrack?.index ?? null, subtitleTrack?.language ?? null);
-  await restartLiveMedia(id, body.subtitles !== undefined ? SUBTITLES_CHANGED : AUDIO_CHANGED);
   res.status(204).end();
 });
 

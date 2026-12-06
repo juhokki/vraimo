@@ -94,26 +94,47 @@ async function fetchAll(): Promise<Cache> {
   };
 }
 
-async function getCache(refresh = false): Promise<Cache> {
-  const ttlMs = config.channelCacheTtlMinutes * 60_000;
-  if (!refresh && cache && Date.now() - cache.fetchedAt < ttlMs) return cache;
+/** A failed background refresh waits this long before the next attempt, so a down provider isn't hit per request. */
+const REFRESH_RETRY_MS = 60_000;
+let lastFailure = 0;
+
+function startFetch(): Promise<Cache> {
   inflight ??= fetchAll()
     .then((c) => (cache = c))
+    .catch((err) => {
+      lastFailure = Date.now();
+      throw err;
+    })
     .finally(() => (inflight = null));
-  try {
-    return await inflight;
-  } catch (err) {
-    if (cache) return cache;
-    throw err;
+  return inflight;
+}
+
+/**
+ * Categories and channels, stale-while-revalidate: once anything is cached, callers get it at once. Past the TTL,
+ * the copy is still served while a background fetch replaces it (a failed fetch keeps the old copy and is retried
+ * a minute later at the earliest). Only the very first load, before anything is cached, waits for the provider.
+ */
+async function getCache(): Promise<Cache> {
+  if (!cache) return startFetch();
+  const ttlMs = config.channelCacheTtlMinutes * 60_000;
+  const now = Date.now();
+  if (now - cache.fetchedAt >= ttlMs && !inflight && now - lastFailure >= REFRESH_RETRY_MS) {
+    startFetch().catch((err) => console.error("Background channel list refresh failed:", err));
   }
+  return cache;
 }
 
-export async function getCategories(refresh = false): Promise<Category[]> {
-  return (await getCache(refresh)).categories;
+/** Loads the channel list at startup, so the first client doesn't wait for the provider. */
+export function warmChannelCache(): void {
+  startFetch().catch((err) => console.error("Initial channel list load failed:", err));
 }
 
-export async function getChannels(refresh = false): Promise<Channel[]> {
-  return (await getCache(refresh)).channels;
+export async function getCategories(): Promise<Category[]> {
+  return (await getCache()).categories;
+}
+
+export async function getChannels(): Promise<Channel[]> {
+  return (await getCache()).channels;
 }
 
 export async function getChannel(id: number): Promise<Channel | undefined> {
