@@ -51,7 +51,8 @@ function SectionTitle({
 
 const STAR ="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z";
 
-const desktopQuery = window.matchMedia("(min-width: 1024px)");
+// Tablets and up show the category sidebar beside the guide (styles.css, 640 px block).
+const desktopQuery = window.matchMedia("(min-width: 640px)");
 const subscribe = (cb: () => void) => {
   desktopQuery.addEventListener("change", cb);
   return () => desktopQuery.removeEventListener("change", cb);

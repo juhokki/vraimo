@@ -11,7 +11,7 @@ client disagree, raise it and fix one of them.
 - Layout is up to the client. A phone, tablet or TV client can arrange things differently, but every
   feature must be reachable and must behave as described. Texts in quotes are the web client's wording.
   Other clients may reword them but should keep the meaning.
-- "Small screens" means a layout with one pane at a time (web: under 1024 px wide). "Large screens" means
+- "Small screens" means a layout with one pane at a time (web: under 640 px wide). "Large screens" means
   side-by-side panes.
 - [Server rules](#server-rules-for-clients) at the end lists the API behaviour a client depends on: ids,
   keep-alive, stop reasons and polling.
@@ -61,9 +61,9 @@ client disagree, raise it and fix one of them.
 
 ## 2. Channel search
 
-Search must be reachable from every page. The web client has a search field in the top bar on large
-screens. On small screens and TV, search is a page of its own, opened from a Search tab next to the main
-sections: a "Search" title, the search field and the matching channels below it. It is a navigation step,
+Search must be reachable from every page. The web client has a search field in the top bar on desktop
+(1024 px and wider). On phones, tablets and TV, search is a page of its own, opened from a Search tab next
+to the main sections: a "Search" title, the search field and the matching channels below it. It is a navigation step,
 so Back leaves it.
 
 - [ ] **SRCH-01 Channel list.** Load all channels (`GET /api/channels`) the first time search is opened,

@@ -1,8 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#18181b"/>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24242b"/><stop offset="1" stop-color="#131316"/></linearGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#9c9ca8"/></linearGradient>
+    <radialGradient id="dot" cx=".38" cy=".34" r=".75"><stop offset="0" stop-color="#c49bff"/><stop offset=".55" stop-color="#9147ff"/><stop offset="1" stop-color="#6a22e0"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#tile)"/>
   <g transform="translate(64 64) scale(0.75)">
-    <path d="M200 92l56 56 56-56" fill="none" stroke="#adadb8" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="80" y="148" width="352" height="256" rx="48" fill="#0e0e10" stroke="#efeff1" stroke-width="24"/>
-    <circle cx="256" cy="276" r="64" fill="#9147ff"/>
+      <path d="M194 92l62 58 62-58" fill="none" stroke="#c9c9d4" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="194" cy="92" r="15" fill="#9147ff"/>
+      <circle cx="318" cy="92" r="15" fill="#9147ff"/>
+      <rect x="76" y="150" width="360" height="262" rx="60" fill="#0a0a0c" stroke="url(#bezel)" stroke-width="22"/>
+      <circle cx="256" cy="281" r="100" fill="none" stroke="#9147ff" stroke-opacity=".28" stroke-width="12"/>
+      <circle cx="256" cy="281" r="70" fill="url(#dot)"/>
+      <ellipse cx="234" cy="254" rx="22" ry="13" fill="#fff" fill-opacity=".35" transform="rotate(-30 234 254)"/>
   </g>
 </svg>

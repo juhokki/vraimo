@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- TV glyph from web/public/logo.svg, scaled into the adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -10,17 +11,26 @@
         android:scaleX="0.62"
         android:scaleY="0.62">
         <path
-            android:pathData="M200,92l56,56 56,-56"
-            android:strokeWidth="24"
+            android:pathData="M194,92l62,58 62,-58"
+            android:strokeWidth="22"
             android:strokeColor="#FFFFFF"
             android:strokeLineCap="round"
             android:strokeLineJoin="round" />
         <path
-            android:pathData="M128,148h256a48,48 0,0 1,48 48v160a48,48 0,0 1,-48 48h-256a48,48 0,0 1,-48 -48v-160a48,48 0,0 1,48 -48z"
-            android:strokeWidth="24"
+            android:fillColor="#FFFFFF"
+            android:pathData="M179,92a15,15 0,1 1,30,0a15,15 0,1 1,-30,0zM303,92a15,15 0,1 1,30,0a15,15 0,1 1,-30,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M136,150h240a60,60 0,0 1,60,60v142a60,60 0,0 1,-60,60h-240a60,60 0,0 1,-60,-60v-142a60,60 0,0 1,60,-60z"
+            android:strokeWidth="22"
             android:strokeColor="#FFFFFF" />
         <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M256,276m-64,0a64,64 0,1 1,128 0a64,64 0,1 1,-128 0" />
+            android:pathData="M156,281a100,100 0,1 1,200,0a100,100 0,1 1,-200,0z"
+            android:strokeWidth="12"
+            android:strokeColor="#FFFFFF"
+            android:strokeAlpha="0.28" />
+        <path
+            android:pathData="M186,281a70,70 0,1 1,140,0a70,70 0,1 1,-140,0z"
+            android:fillColor="#FFFFFF" />
     </group>
 </vector>

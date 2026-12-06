@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
@@ -49,7 +50,6 @@ import app.vraimo.ui.currentTab
 import app.vraimo.ui.openTab
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
-import app.vraimo.ui.theme.VType
 
 /** TV shell: side navigation drawer with the Vraimo brand, like the web desktop nav. */
 @Composable
@@ -97,7 +97,8 @@ fun TvShell() {
                                     .padding(bottom = 16.dp)
                                     .focusProperties { canFocus = false },
                             ) {
-                                Text("Vraimo", style = VType.SectionTitle)
+                                // Outlined wordmark (web/public/wordmark.svg), so it matches the web and the docs.
+                                Image(painterResource(R.drawable.wordmark), "Vraimo", Modifier.height(20.dp))
                             }
                             Tab.entries.forEach { tab ->
                                 // Settings sits at the bottom of the drawer, apart from the main pages.

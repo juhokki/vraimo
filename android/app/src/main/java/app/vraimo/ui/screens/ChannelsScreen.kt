@@ -70,6 +70,7 @@ import app.vraimo.ui.components.ErrorText
 import app.vraimo.ui.components.IconButtonV
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.PageTitle
+import app.vraimo.ui.components.TapSize
 import app.vraimo.ui.components.ProgrammeDialog
 import app.vraimo.ui.components.focusRing
 import app.vraimo.ui.components.leftExits
@@ -173,7 +174,8 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             // TV: Left past the guide's left edge returns to the category list, like Back (CH-06).
             Column(modifier.leftExits(tv && !wide) { vm.clearSelection() }) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    // Same height as the category list header, so both titles share a line on large screens.
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp).heightIn(min = TapSize),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -290,7 +292,10 @@ private fun CategoryPanel(
     }
 
     Column(modifier) {
-        PageTitle("Categories", Modifier.padding(bottom = 8.dp))
+        // As tall as the guide header (whose star button sets its height), so the titles line up side by side.
+        Box(Modifier.padding(bottom = 4.dp).heightIn(min = TapSize), contentAlignment = Alignment.CenterStart) {
+            PageTitle("Categories")
+        }
         when {
             error != null && categories == null -> ErrorText(error)
             loading && categories == null -> CenterMessage("Loading categories…")

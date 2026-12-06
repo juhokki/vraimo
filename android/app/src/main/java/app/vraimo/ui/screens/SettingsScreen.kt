@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -116,7 +117,7 @@ fun ServerSetupScreen() {
         Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.ic_logo), null, Modifier.size(48.dp))
-                PageTitle("Vraimo")
+                Image(painterResource(R.drawable.wordmark), "Vraimo", Modifier.height(28.dp))
             }
             Muted("Connect to your Vraimo server to watch live TV, schedule recordings and play them back.")
             ServerForm(initial = "")
