@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../http.js";
-import { EpgUnavailableError, getEpg, type EpgProgramme } from "../xtream.js";
+import { getEpg } from "../epg.js";
+import { EpgUnavailableError, type EpgProgramme } from "../xtream.js";
 
 const router = Router();
 

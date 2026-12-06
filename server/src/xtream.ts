@@ -30,12 +30,15 @@ interface RawStream {
   name: string;
   stream_icon?: string | null;
   category_id?: string | number | null;
+  epg_channel_id?: string | null;
 }
 
 interface Cache {
   fetchedAt: number;
   categories: Category[];
   channels: Channel[];
+  /** Stream id → XMLTV channel id (normalized), for streams that have one. Server-side only. */
+  epgIds: Map<number, string>;
 }
 
 let cache: Cache | null = null;
@@ -66,7 +69,7 @@ export class XtreamHttpError extends Error {
   }
 }
 
-function parseRetryAfter(value: string | null): number | null {
+export function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
@@ -82,8 +85,14 @@ async function fetchAll(): Promise<Cache> {
   if (!Array.isArray(rawCategories) || !Array.isArray(rawStreams)) {
     throw new Error("Unexpected response from Xtream source (check credentials)");
   }
+  const epgIds = new Map<number, string>();
+  for (const s of rawStreams) {
+    const epgId = normalizeEpgId(s.epg_channel_id);
+    if (epgId) epgIds.set(Number(s.stream_id), epgId);
+  }
   return {
     fetchedAt: Date.now(),
+    epgIds,
     categories: rawCategories.map((c) => ({ id: String(c.category_id), name: c.category_name })),
     channels: rawStreams.map((s) => ({
       id: Number(s.stream_id),
@@ -92,6 +101,12 @@ async function fetchAll(): Promise<Cache> {
       categoryId: s.category_id != null ? String(s.category_id) : null,
     })),
   };
+}
+
+/** XMLTV channel ids are matched case-insensitively; providers send "" or "NULL" for streams without one. */
+export function normalizeEpgId(value: string | null | undefined): string | null {
+  const id = value?.trim().toLowerCase();
+  return id && id !== "null" ? id : null;
 }
 
 /** A failed background refresh waits this long before the next attempt, so a down provider isn't hit per request. */
@@ -137,8 +152,27 @@ export async function getChannels(): Promise<Channel[]> {
   return (await getCache()).channels;
 }
 
+/** Stream id → XMLTV channel id, for streams that have one. */
+export async function getEpgChannelIds(): Promise<Map<number, string>> {
+  return (await getCache()).epgIds;
+}
+
+/** The stream's XMLTV channel id, without waiting: undefined until the channel list has loaded. */
+export function cachedEpgChannelId(streamId: number): string | undefined {
+  return cache?.epgIds.get(streamId);
+}
+
 export async function getChannel(id: number): Promise<Channel | undefined> {
   return (await getCache()).channels.find((c) => c.id === id);
+}
+
+// Contains credentials: server-side use only.
+export function xmltvUrl(): URL {
+  const { baseUrl, username, password } = config.xtream;
+  const url = new URL(`${baseUrl}/xmltv.php`);
+  url.searchParams.set("username", username);
+  url.searchParams.set("password", password);
+  return url;
 }
 
 // Contains credentials: server-side use only.
@@ -261,17 +295,18 @@ function loadEpg(channelId: number): Promise<EpgProgramme[]> {
   return promise;
 }
 
-function notEnded(programmes: EpgProgramme[]): EpgProgramme[] {
+export function notEnded(programmes: EpgProgramme[]): EpgProgramme[] {
   const nowIso = new Date().toISOString();
   return programmes.filter((p) => p.end > nowIso);
 }
 
 /**
- * Guide data for a channel (programmes that have not ended). Served from cache while fresh. When a
- * refetch fails, or EPG calls are paused or backed off, stale cached data is served instead. Throws
- * (EpgUnavailableError or the fetch error) only when nothing is cached.
+ * Guide data for a channel from the per-channel provider API (programmes that have not ended). epg.ts tries the
+ * XMLTV guide first and uses this as the fallback. Served from cache while fresh. When a refetch fails, or EPG calls
+ * are paused or backed off, stale cached data is served instead. Throws (EpgUnavailableError or the fetch error)
+ * only when nothing is cached.
  */
-export async function getEpg(channelId: number): Promise<EpgProgramme[]> {
+export async function getProviderEpg(channelId: number): Promise<EpgProgramme[]> {
   const now = Date.now();
   const cached = epgCache.get(channelId);
   if (cached && now < cached.expiresAt) return notEnded(cached.programmes);
