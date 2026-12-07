@@ -1,7 +1,7 @@
 node_modules/
 dist/
-data/
-recordings/
+/data/
+/recordings/
 config.json
 android/.gradle/
 android/.kotlin/
