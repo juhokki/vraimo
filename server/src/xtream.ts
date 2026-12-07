@@ -302,25 +302,38 @@ export function notEnded(programmes: EpgProgramme[]): EpgProgramme[] {
 
 /**
  * Guide data for a channel from the per-channel provider API (programmes that have not ended). epg.ts tries the
- * XMLTV guide first and uses this as the fallback. Served from cache while fresh. When a refetch fails, or EPG calls
- * are paused or backed off, stale cached data is served instead. Throws (EpgUnavailableError or the fetch error)
- * only when nothing is cached.
+ * XMLTV guide first and uses this as the fallback. Stale-while-revalidate: past its TTL, cached data is served at
+ * once and refetched in the background, so a guide page full of expired channels doesn't wait for the provider.
+ * Callers wait only when nothing useful is cached: nothing at all, or only programmes that have all ended. When a
+ * refetch fails, or EPG calls are paused or backed off, stale cached data is served. Throws (EpgUnavailableError
+ * or the fetch error) only when nothing is cached.
  */
 export async function getProviderEpg(channelId: number): Promise<EpgProgramme[]> {
   const now = Date.now();
   const cached = epgCache.get(channelId);
-  if (cached && now < cached.expiresAt) return notEnded(cached.programmes);
+  const stale = cached ? notEnded(cached.programmes) : null;
+  if (cached && now < cached.expiresAt) return stale!;
 
   const blockedUntil = Math.max(epgPausedUntil, epgFailedUntil.get(channelId) ?? 0);
   if (now < blockedUntil) {
-    if (cached) return notEnded(cached.programmes);
+    if (stale) return stale;
     throw new EpgUnavailableError(blockedUntil - now);
+  }
+
+  // An empty guide from the provider means the channel has none, so it is still the best answer while refetching.
+  if (cached && (cached.programmes.length === 0 || stale!.length > 0)) {
+    loadEpg(channelId).catch((err: unknown) => {
+      if (!(err instanceof EpgUnavailableError)) {
+        console.warn(`Background EPG refresh failed for channel ${channelId}:`, err instanceof Error ? err.message : err);
+      }
+    });
+    return stale!;
   }
 
   try {
     return notEnded(await loadEpg(channelId));
   } catch (err) {
-    if (cached) return notEnded(cached.programmes);
+    if (stale) return stale;
     throw err;
   }
 }
