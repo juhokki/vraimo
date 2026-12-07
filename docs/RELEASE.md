@@ -11,11 +11,14 @@ npm run build
 
 android/app/build.gradle.kts:17-18: raise versionCode by one and set versionName to X.X.X
 
-```bat
-cd android
-set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
-gradlew.bat assembleRelease
+Set `JAVA_HOME` to Android Studio's bundled JBR, then:
+
 ```
+cd android
+./gradlew assembleRelease
+```
+
+(On Windows, use `gradlew.bat assembleRelease`.)
 
 ## Docs
 

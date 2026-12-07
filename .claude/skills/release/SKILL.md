@@ -34,11 +34,7 @@ In `android/app/build.gradle.kts`, inside `defaultConfig`:
 
 (Find the lines by name; the line numbers in docs/release.md may be stale.)
 
-Build the release APK (this is a cmd environment setting, so from PowerShell use):
-
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"; Set-Location android; .\gradlew.bat assembleRelease
-```
+Build the release APK. Set `JAVA_HOME` to Android Studio's bundled JBR, then from `android/` run `./gradlew assembleRelease` (on Windows, `gradlew.bat assembleRelease`).
 
 Use a long timeout. Stop if the build fails. Confirm `android/app/build/outputs/apk/release/app-release.apk` exists afterwards.
 
