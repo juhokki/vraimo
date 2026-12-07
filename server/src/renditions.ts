@@ -35,12 +35,14 @@ export type PlaylistMode = "live" | "all";
 const segmentArgs = (dir: string, playlist: string, segments: string, mode: PlaylistMode) => [
   "-f", "segment",
   "-segment_format", "mpegts",
-  "-segment_time", mode === "live" ? "4" : "6",
+  // Live segments are short because players can start only once the first one is complete, and the stream
+  // arrives in real time. Copied video is cut at the next keyframe, so a segment is never shorter than a GOP.
+  "-segment_time", mode === "live" ? "2" : "6",
   "-segment_list_type", "hls",
   "-segment_list", path.join(dir, playlist),
-  // Live: the last 6 segments, and file names wrap after 100 (the segment muxer never deletes), so a name is only
-  // reused long after players have stopped asking for it. Otherwise every segment is listed and kept.
-  ...(mode === "live" ? ["-segment_list_size", "6", "-segment_list_flags", "+live", "-segment_wrap", "100"] : ["-segment_list_size", "0"]),
+  // Live: the last 12 segments (about 24 s), and file names wrap after 200 (the segment muxer never deletes), so a
+  // name is only reused long after players have stopped asking for it. Otherwise every segment is listed and kept.
+  ...(mode === "live" ? ["-segment_list_size", "12", "-segment_list_flags", "+live", "-segment_wrap", "200"] : ["-segment_list_size", "0"]),
   path.join(dir, segments),
 ];
 

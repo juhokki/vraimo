@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { channelAudio, channelSubtitles } from "./db.js";
 import { HlsSession, playlistUrl } from "./hls.js";
-import { streamCodecs, type RenditionLayout } from "./renditions.js";
+import { MAIN_PLAYLIST, streamCodecs, type RenditionLayout } from "./renditions.js";
 import { isRecording } from "./scheduler.js";
 import { createTrackParser, resolveAudioIndex, type ParsedTracks } from "./tracks.js";
 import { streamUrl } from "./xtream.js";
@@ -20,7 +22,8 @@ function liveLayout(channelId: number): RenditionLayout {
   };
 }
 
-const layoutKey = (tracks: { index: number; language: string | null }[]) => tracks.map((t) => `${t.index}:${t.language}`).join(",");
+/** What ffmpeg's outputs depend on: the audio track numbers. Languages only label the renditions in the master. */
+const layoutKey = (tracks: { index: number }[]) => tracks.map((t) => t.index).join(",");
 
 // Players reload the live playlist every few seconds; a viewer silent for this long has left.
 const VIEWER_TIMEOUT_MS = 45_000;
@@ -98,14 +101,16 @@ export async function startLive(
  * the starting viewer is counted right away).
  *
  * The renditions come from the tracks seen when the channel was last watched; the stream reports its current
- * tracks as it starts. If they differ (first watch, or the channel changed), the session is opened once more
- * with the right ones.
+ * tracks as it starts. If the track numbers differ (first watch of a channel with several tracks, or the channel
+ * changed), ffmpeg is stopped right away and the session opened once more with the right ones. If only their
+ * languages differ, the renditions are relabelled: the master playlist is built per request.
  */
 async function openSession<T>(
   channel: { id: number; name: string },
   viewers: Current["viewers"],
   onCreated: (entry: Current) => T,
   retry = true,
+  firstStartedAt = Date.now(),
 ): Promise<{ entry: Current; result: T }> {
   const initialViewers = new Map(viewers);
   const layout = liveLayout(channel.id);
@@ -115,14 +120,20 @@ async function openSession<T>(
     channelSubtitles.saveTracks(channel.id, tracks.subtitles);
     // Players get the master playlist only after the first playlists exist, by when this is known.
     layout.codecs = streamCodecs(tracks.video, layout.audio.length > 0);
+    if (layoutKey(tracks.audio) === layoutKey(layout.audio)) {
+      layout.audio = tracks.audio.map((t) => ({ index: t.index, language: t.language }));
+      // A saved choice is matched by language, which is only now known.
+      layout.defaultAudio = resolveAudioIndex(channel.id);
+    }
   };
   /** Why this session's renditions no longer match the stream's audio tracks, or null if they still do. */
   const tracksChanged = () => {
     const seen = channelAudio.get(channel.id)?.tracks;
     return seen?.length && layoutKey(seen) !== layoutKey(layout.audio) ? AUDIO_CHANGED : null;
   };
-  const reopen = () => openSession(channel, initialViewers, onCreated, false);
+  const reopen = () => openSession(channel, initialViewers, onCreated, false, firstStartedAt);
   let started = false;
+  let analysedAt: number | null = null;
   const session = new HlsSession(
     "live",
     [
@@ -143,9 +154,12 @@ async function openSession<T>(
       onStderr: (chunk) => {
         const tracks = parser.push(chunk);
         if (!tracks) return;
+        analysedAt = Date.now();
         learnTracks(tracks);
-        // Normally known before the first playlist (handled below); this covers a slower report.
-        if (started && tracksChanged()) void restartLive(channel.id).catch((err) => console.error("[live] restart failed:", err));
+        if (!tracksChanged()) return;
+        // Wrong renditions: don't wait for their first segments. The wait below then fails and opens it again.
+        if (!started && retry) void session.stop(AUDIO_CHANGED);
+        else if (started) void restartLive(channel.id).catch((err) => console.error("[live] restart failed:", err));
       },
     },
   );
@@ -175,7 +189,27 @@ async function openSession<T>(
     return reopen();
   }
   started = true;
+  logStartup(channel.id, session.dir, firstStartedAt, analysedAt, !retry);
   return { entry, result };
+}
+
+/**
+ * Logs how long a live start took, from the viewer's request, to see where the time goes: ffmpeg connecting to the
+ * provider and analysing the stream ("analysed"), then the first segment of every playlist completing ("ready").
+ * The first video segment's length shows how far past the target the first keyframe came.
+ */
+function logStartup(channelId: number, dir: string, startedAt: number, analysedAt: number | null, restarted: boolean): void {
+  const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+  let firstSegment = "?";
+  try {
+    const m = /#EXTINF:([\d.]+)/.exec(fs.readFileSync(path.join(dir, MAIN_PLAYLIST), "utf8"));
+    if (m) firstSegment = `${Number(m[1]).toFixed(1)} s`;
+  } catch {
+    // Only informational.
+  }
+  const analysed = analysedAt === null ? "?" : secs(analysedAt - startedAt);
+  const note = restarted ? " (opened twice: the times include the first attempt)" : "";
+  console.log(`[live] channel ${channelId} started: analysed ${analysed}, ready ${secs(Date.now() - startedAt)}, first segment ${firstSegment}${note}`);
 }
 
 /**
