@@ -8,7 +8,7 @@ import RecordingInfo from "../components/RecordingInfo";
 import ErrorDialog from "../components/ErrorDialog";
 import ScheduleForm from "../components/ScheduleForm";
 import TrackPrefsDialog, { type TrackChoice } from "../components/TrackPrefsDialog";
-import VideoPlayer from "../components/VideoPlayer";
+import VideoPlayer, { canShowSubtitles } from "../components/VideoPlayer";
 import { formatTime } from "../format";
 import { getMyLive, setMyLive } from "../liveSession";
 import { useLiveStatus, useOtherViewers } from "../liveStatus";
@@ -58,8 +58,8 @@ export default function ChannelDetail() {
   const previousViewer = useRef<string | null>(null);
   const autoplayHandled = useRef<string | null>(null);
   const audio = useApi(() => api.channelAudio(channelId), [channelId]);
-  // The audio settings dialog: opened with the controls' button, or by itself the first time (spec CHD-15/17).
-  // Subtitles aren't offered on the web for now: the stream carries DVB subtitles, which browsers can't draw.
+  const subtitles = useApi(() => api.channelSubtitles(channelId), [channelId]);
+  // The settings dialog: opened with the controls' button, or by itself the first time (spec CHD-15/17).
   const [trackDialog, setTrackDialog] = useState<"settings" | "first-time" | null>(null);
   // Channel the first-time track prompt was already shown for during this visit (never nag twice).
   const promptedFor = useRef<number | null>(null);
@@ -94,8 +94,9 @@ export default function ChannelDetail() {
       setPaused(null);
       setLive(session);
       setMyLive({ viewerId: session.sessionId, channelId });
-      // The server learns the channel's audio tracks when the stream starts.
+      // The server learns the channel's audio and subtitle tracks when the stream starts.
       void audio.reload();
+      void subtitles.reload();
     } catch (err) {
       const details = err instanceof ApiError ? (err.body as { details?: { code?: string } } | null)?.details : null;
       if (err instanceof ApiError && err.status === 409 && details?.code === "live_busy") {
@@ -186,24 +187,28 @@ export default function ChannelDetail() {
   const playerSession = live ?? paused ?? failed?.session ?? null;
   // Tracks are per-channel server settings shared by everyone; they are known once the channel has been played.
   const tracks = audio.data?.tracks ?? [];
-  const hasTrackChoice = tracks.length > 1;
+  // DVB subtitles are drawn by our player (not by the browser's native HLS fallback).
+  const subtitlesShown = canShowSubtitles();
+  const subTracks = subtitlesShown ? (subtitles.data?.tracks ?? []) : [];
+  const hasTrackChoice = tracks.length > 1 || subTracks.length > 0;
 
   // First time a channel with a real choice is opened (or its tracks are discovered by playing it) and no
   // preference is saved yet: ask once. Tracks are only known after the channel has been played at least once.
   const needAudio = tracks.length > 1 && audio.data?.chosen === false;
+  const needSubtitles = subTracks.length > 0 && subtitles.data?.chosen === false;
   useEffect(() => {
-    if (promptedFor.current === channelId || !needAudio) return;
+    if (promptedFor.current === channelId || !(needAudio || needSubtitles)) return;
     promptedFor.current = channelId;
     // Never replace the settings dialog the user opened themselves.
     setTrackDialog((open) => open ?? "first-time");
-  }, [channelId, needAudio]);
+  }, [channelId, needAudio, needSubtitles]);
 
   // Saved per channel (every device starts with it); the player switches as soon as it's reloaded, nothing restarts.
   async function saveTrackPrefs(choice: TrackChoice) {
     await api.setChannelTracks(channelId, choice);
-    await audio.reload();
+    await Promise.all([audio.reload(), subtitles.reload()]);
     setTrackDialog(null);
-    toast("Audio preference saved");
+    toast(subtitlesShown ? "Audio and subtitle preferences saved" : "Audio preference saved");
   }
 
   return (
@@ -231,7 +236,7 @@ export default function ChannelDetail() {
       actions={
         <>
           {hasTrackChoice && (
-            <PlayerAction label="Audio" onClick={() => setTrackDialog("settings")}>
+            <PlayerAction label={subtitlesShown ? "Audio & subtitles" : "Audio"} onClick={() => setTrackDialog("settings")}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
                 <circle cx="16" cy="6" r="2" />
@@ -264,6 +269,7 @@ export default function ChannelDetail() {
               src={playerSession.playlistUrl}
               frozen={!live}
               audio={trackPick(tracks, audio.data?.selected)}
+              subtitles={trackPick(subTracks, subtitles.data?.selected)}
               onVideo={setVideo}
               overlay={
                 !live && failed ? (
@@ -296,6 +302,7 @@ export default function ChannelDetail() {
                 // the shared stream, so just re-join it instead of showing an error.
                 if (message === AUDIO_CHANGED) {
                   void audio.reload();
+                  void subtitles.reload();
                   void watchLive();
                   return;
                 }
@@ -382,11 +389,12 @@ export default function ChannelDetail() {
         />
       )}
 
-      {trackDialog === "first-time" && needAudio && (
+      {trackDialog === "first-time" && (needAudio || needSubtitles) && (
         <TrackPrefsDialog
           mode="first-time"
           channelName={name}
           audio={needAudio ? { tracks, selected: audio.data?.selected ?? 0 } : undefined}
+          subtitles={needSubtitles ? { tracks: subTracks, selected: subtitles.data?.selected ?? null } : undefined}
           onSave={saveTrackPrefs}
           onClose={() => setTrackDialog(null)}
         />
@@ -396,6 +404,7 @@ export default function ChannelDetail() {
           mode="settings"
           channelName={name}
           audio={tracks.length > 1 ? { tracks, selected: audio.data?.selected ?? 0 } : undefined}
+          subtitles={subTracks.length > 0 ? { tracks: subTracks, selected: subtitles.data?.selected ?? null } : undefined}
           onSave={saveTrackPrefs}
           onClose={() => setTrackDialog(null)}
         />

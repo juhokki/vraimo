@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { audioTrackLabels, subtitleTrackLabels } from "../trackLabel";
 import type { AudioTrack, SubtitleTrack } from "../types";
+import { canShowSubtitles } from "./VideoPlayer";
 
 export interface TrackChoice {
   /** Present when the audio choice was offered. */
@@ -26,8 +27,8 @@ interface Props {
 
 /**
  * Audio and subtitle choices of a channel (saved on the server per channel) or a recording (this playback only;
- * `channelName` is then the recording's title). The web passes audio only for now (spec CHD-14): browsers can't
- * draw the DVB subtitles the streams carry.
+ * `channelName` is then the recording's title). Called "Audio" only where the player can't draw subtitles
+ * (the browser's native HLS player; spec CHD-14).
  */
 export default function TrackPrefsDialog({
   channelName,
@@ -78,7 +79,7 @@ export default function TrackPrefsDialog({
         aria-labelledby="track-prefs-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="track-prefs-title">{subtitles ? "Audio & subtitles" : "Audio"}</h2>
+        <h2 id="track-prefs-title">{subtitles || canShowSubtitles() ? "Audio & subtitles" : "Audio"}</h2>
         {firstTime ? (
           <p className="muted small">
             {channelName} has{" "}

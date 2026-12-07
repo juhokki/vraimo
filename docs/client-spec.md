@@ -244,25 +244,28 @@ whole screen with the video, immersive and in landscape on phones.
 
 Audio and subtitles are chosen in a settings dialog, opened from a button in the player controls. The live
 stream carries every audio track of the channel as its own HLS audio rendition (listed in the master playlist)
-and every subtitle track as DVB subtitles, so each player plays the chosen ones itself.
-Android offers subtitles; the web doesn't for now (browsers can't draw DVB subtitles), so there the button and
-dialog are about audio only and are called "Audio".
+and every subtitle track as DVB subtitles, so each player plays the chosen ones itself. DVB subtitles are
+bitmaps inside the video segments: Android's player draws them, and the web client decodes them itself
+(browsers and hls.js can't) and draws them over the video. When the web falls back to the browser's native
+HLS player (hls.js can't run), it shows no subtitles: there the button and dialog are about audio only and
+are called "Audio".
 
-- [ ] **CHD-14 Settings button.** An "Audio & subtitles" button ("Audio" on the web) in the controls' actions
-  opens the settings dialog. Show it only when the channel has a choice: more than one audio track
-  (`GET /api/channels/:id/audio`) or, on Android, any subtitle tracks (`GET /api/channels/:id/subtitles`).
+- [ ] **CHD-14 Settings button.** An "Audio & subtitles" button in the controls' actions opens the settings
+  dialog. Show it only when the channel has a choice: more than one audio track
+  (`GET /api/channels/:id/audio`) or any subtitle tracks (`GET /api/channels/:id/subtitles`).
   Tracks are known only after the channel has been played once.
 - [ ] **CHD-15 Settings dialog.** The "Audio & subtitles" dialog starts with the current choices. It has:
   - **Audio** (when there is more than one track): one choice per track.
-  - **Subtitles** (Android, when there are any; never on the web): "Off" plus one choice per track.
+  - **Subtitles** (when there are any): "Off" plus one choice per track.
   - "Save" stores the choices in one request (`PUT /api/channels/:id/tracks`), closes the dialog and shows
-    the toast "Audio and subtitle preferences saved" ("Audio preference saved" on the web).
+    the toast "Audio and subtitle preferences saved" ("Audio preference saved" where the web can't show subtitles).
   - **Audio and subtitles** apply at once in this client's player, without restarting the stream: play the
     saved audio (`selected` from `GET /api/channels/:id/audio`) and show the saved subtitles (`selected`
     from `GET /api/channels/:id/subtitles`, or none when null) whenever the stream's tracks are known. Find
     each in the stream by language and by its position among the channel's tracks of that language
     (ignoring closed-caption tracks). The choice is saved per channel, so other devices start with it the
-    next time they play the channel; devices already watching keep theirs.
+    next time they play the channel; devices already watching keep theirs. On the web, newly chosen
+    subtitles may appear only from the next video segment (a few seconds later).
   - "Cancel", Escape, Back and tapping outside close the dialog without saving. A failed save shows the
     error in the dialog and keeps it open.
 - [ ] **CHD-16 Track names.** Derive names from the track's language code and flags:
@@ -274,7 +277,7 @@ dialog are about audio only and are called "Audio".
   - Join the parts with " · ". Number duplicate names: "Finnish (1)", "Finnish (2)".
 - [ ] **CHD-17 First-time question.** The first time a channel has a real choice (more than one audio
   track, or subtitles) and no saved preference (`chosen: false`), open the same dialog by itself, once per
-  visit (on the web, only for audio). The server also reports `chosen: false` when the saved audio or
+  visit. The server also reports `chosen: false` when the saved audio or
   subtitle track is no longer on the channel, so the question comes back then. It asks only about the kinds without a saved preference, says that the choice is saved for this
   channel on all devices and can be changed later with the settings button, and has "Not now" instead of
   "Cancel". Saving works as in CHD-15.
@@ -433,8 +436,7 @@ on the web a header row (back button and title) above the video, elsewhere the w
 - [ ] **PLY-09 Audio and subtitles.** Recordings keep every audio and subtitle track, and playback carries them
   like live TV (one audio rendition per track, DVB subtitles). The recording's tracks come from
   `GET /api/recordings/:id/tracks` (`{ audio, subtitles }`, with subtitles only in formats players draw).
-  When there is more than one audio track, or (Android) any subtitles, an "Audio & subtitles" action ("Audio"
-  on the web) opens the CHD-15 dialog with the recording's title, starting with the current choices: the
+  When there is more than one audio track, or any subtitles, an "Audio & subtitles" action opens the CHD-15 dialog with the recording's title, starting with the current choices: the
   first audio track and subtitles off. "Save" applies the choice in the player at once, for this playback
   only; nothing is saved on the server. On TV the Menu key also opens it.
 

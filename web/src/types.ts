@@ -116,7 +116,7 @@ export interface RecordingTracks {
 }
 
 export interface ChannelSubtitles {
-  /** Subtitle tracks players can draw (not on the web for now); null until the channel has been watched. */
+  /** Subtitle tracks players can draw; null until the channel has been watched. */
   tracks: SubtitleTrack[] | null;
   /** Selected track, or null when subtitles are off. */
   selected: number | null;

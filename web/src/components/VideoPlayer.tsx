@@ -1,5 +1,6 @@
-import Hls from "hls.js";
+import Hls, { type FragmentLoaderConstructor, type FragmentLoaderContext, type LoaderCallbacks } from "hls.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DvbSubtitles } from "../dvbsub";
 import type { TrackPick } from "../trackPick";
 
 /** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
@@ -22,6 +23,37 @@ interface Props {
   onVideo?: (video: HTMLVideoElement | null) => void;
   /** Audio rendition to play (spec CHD-15, PLY-09); null = the stream's default. Switches at once. */
   audio?: TrackPick | null;
+  /** DVB subtitles to draw over the video (spec CHD-15, PLY-09); null = none. Switches without reloading. */
+  subtitles?: TrackPick | null;
+}
+
+/**
+ * Whether the player can draw subtitles: only with hls.js, which hands us the segments. The browser's native HLS
+ * player (the fallback) can't draw DVB subtitles.
+ */
+export const canShowSubtitles = () => Hls.isSupported();
+
+/** hls.js's default loader, also passing each main-playlist segment to the subtitle decoder before hls.js takes it. */
+function subtitleLoader(subs: DvbSubtitles): FragmentLoaderConstructor {
+  const Base = Hls.DefaultConfig.loader as unknown as FragmentLoaderConstructor;
+  return class extends Base {
+    load(context: FragmentLoaderContext, config: Parameters<InstanceType<FragmentLoaderConstructor>["load"]>[1], callbacks: LoaderCallbacks<FragmentLoaderContext>) {
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess: (response, stats, ctx, details) => {
+          const { frag } = ctx;
+          if (frag.type === "main" && typeof frag.sn === "number" && response.data instanceof ArrayBuffer) {
+            try {
+              subs.fragmentLoaded(frag.sn, frag.cc, response.data);
+            } catch (err) {
+              console.warn("DVB subtitles: segment skipped", err);
+            }
+          }
+          callbacks.onSuccess(response, stats, ctx, details);
+        },
+      });
+    }
+  };
 }
 
 /** Switches hls.js to the picked audio rendition, if the stream has it. */
@@ -66,9 +98,14 @@ export default function VideoPlayer({
   overlay,
   onVideo,
   audio,
+  subtitles,
 }: Props) {
   const audioRef = useRef(audio);
   audioRef.current = audio;
+  const subtitlesRef = useRef(subtitles);
+  subtitlesRef.current = subtitles;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const subsRef = useRef<DvbSubtitles | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const onVideoRef = useRef(onVideo);
   onVideoRef.current = onVideo;
@@ -169,8 +206,14 @@ export default function VideoPlayer({
       onFatalRef.current(null, "This browser cannot play HLS video");
       return;
     }
-    const hls = new Hls({ startPosition: startPosition ?? -1 });
+    const subs = new DvbSubtitles(video, canvasRef.current!);
+    subs.setPick(subtitlesRef.current ?? null);
+    subsRef.current = subs;
+    const hls = new Hls({ startPosition: startPosition ?? -1, fLoader: subtitleLoader(subs) });
     hlsRef.current = hls;
+    hls.on(Hls.Events.INIT_PTS_FOUND, (_e, data) => {
+      if (data.id === "main") subs.initPts(data.frag.cc, data.initPTS, data.timescale);
+    });
     hls.on(Hls.Events.ERROR, (_e, data) => {
       if (!data.fatal) return;
       if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -195,6 +238,8 @@ export default function VideoPlayer({
       cleanup();
       hlsRef.current = null;
       hls.destroy();
+      subsRef.current = null;
+      subs.destroy();
     };
   }, [src, startPosition]);
 
@@ -202,6 +247,11 @@ export default function VideoPlayer({
   useEffect(() => {
     if (hlsRef.current) applyAudio(hlsRef.current, audio);
   }, [audio?.language, audio?.ordinal]);
+
+  // A new subtitle choice switches what is drawn without reloading.
+  useEffect(() => {
+    subsRef.current?.setPick(subtitles ?? null);
+  }, [subtitles?.language, subtitles?.ordinal, !subtitles]);
 
   // Frozen: keep the picture but stop fetching and playing.
   useEffect(() => {
@@ -219,6 +269,7 @@ export default function VideoPlayer({
         onTimeUpdate={onTimeUpdate ? (e) => onTimeUpdate(e.currentTarget.currentTime) : undefined}
         onEnded={onEnded}
       />
+      <canvas ref={canvasRef} className="player-subtitles" aria-hidden="true" />
       {reconnecting && !frozen && (
         <div className="player-reconnecting" role="status">
           <span className="spinner" aria-hidden="true" />

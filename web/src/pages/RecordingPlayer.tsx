@@ -6,7 +6,7 @@ import PlayerShell, { PlayerAction } from "../components/PlayerShell";
 import RecordingDetailsDialog from "../components/RecordingDetailsDialog";
 import TrackPrefsDialog from "../components/TrackPrefsDialog";
 import { trackPick } from "../trackPick";
-import VideoPlayer from "../components/VideoPlayer";
+import VideoPlayer, { canShowSubtitles } from "../components/VideoPlayer";
 import { formatClock, formatDateTime } from "../format";
 import type { PlaybackSession } from "../types";
 import { useApi } from "../useApi";
@@ -42,10 +42,14 @@ export default function RecordingPlayer() {
   const [stopped, setStopped] = useState(false);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [showDetails, setShowDetails] = useState(false);
-  // PLY-09: the recording's audio tracks, chosen for this playback (subtitles aren't offered on the web for now).
+  // PLY-09: the recording's audio and subtitle tracks, chosen for this playback only (subtitles off at first).
   const tracks = useApi(() => api.recordingTracks(recordingId), [recordingId]);
   const audioTracks = tracks.data?.audio ?? [];
+  const subtitlesShown = canShowSubtitles();
+  const subTracks = subtitlesShown ? (tracks.data?.subtitles ?? []) : [];
+  const hasTrackChoice = audioTracks.length > 1 || subTracks.length > 0;
   const [audioChoice, setAudioChoice] = useState<number | null>(null);
+  const [subChoice, setSubChoice] = useState<number | null>(null);
   const [showAudio, setShowAudio] = useState(false);
   const position = useRef(0);
   const lastSaved = useRef(0);
@@ -96,8 +100,8 @@ export default function RecordingPlayer() {
       seekable
       actions={
         <>
-          {audioTracks.length > 1 && (
-            <PlayerAction label="Audio" onClick={() => setShowAudio(true)}>
+          {hasTrackChoice && (
+            <PlayerAction label={subtitlesShown ? "Audio & subtitles" : "Audio"} onClick={() => setShowAudio(true)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
                 <circle cx="16" cy="6" r="2" />
@@ -124,6 +128,7 @@ export default function RecordingPlayer() {
             src={session.playlistUrl}
             startPosition={startPosition}
             audio={trackPick(audioTracks, audioChoice)}
+            subtitles={trackPick(subTracks, subChoice)}
             onTimeUpdate={(t) => {
               position.current = t;
               // This session is really playing: later interruptions get their own automatic restarts.
@@ -191,13 +196,15 @@ export default function RecordingPlayer() {
         />
       )}
 
-      {showAudio && audioTracks.length > 1 && (
+      {showAudio && hasTrackChoice && (
         <TrackPrefsDialog
           mode="settings"
           channelName={r?.title ?? "Recording"}
-          audio={{ tracks: audioTracks, selected: audioChoice ?? audioTracks[0].index }}
+          audio={audioTracks.length > 1 ? { tracks: audioTracks, selected: audioChoice ?? audioTracks[0].index } : undefined}
+          subtitles={subTracks.length > 0 ? { tracks: subTracks, selected: subChoice } : undefined}
           onSave={async (choice) => {
             if (choice.audio !== undefined) setAudioChoice(choice.audio);
+            if (choice.subtitles !== undefined) setSubChoice(choice.subtitles);
             setShowAudio(false);
           }}
           onClose={() => setShowAudio(false)}
