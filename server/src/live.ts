@@ -25,6 +25,18 @@ function liveLayout(channelId: number): RenditionLayout {
 /** What ffmpeg's outputs depend on: the audio track numbers. Languages only label the renditions in the master. */
 const layoutKey = (tracks: { index: number }[]) => tracks.map((t) => t.index).join(",");
 
+/**
+ * Stream analysis for channels watched before: ffmpeg reads up to this much of the stream (µs) to learn its
+ * streams' details before it starts. Its default (5 s) is mostly spent waiting for subtitle packets, which the
+ * outputs don't need, while the tracks are already known. Too short for a channel whose keyframes are further
+ * apart: ffmpeg then can't tell the video's size and fails to start, and the channel falls back to full analysis.
+ */
+const SHORT_ANALYSIS_US = "1000000";
+/** Channels whose start failed with short analysis (until the server restarts): they always get full analysis. */
+const needsFullAnalysis = new Set<number>();
+/** ffmpeg could not start its outputs because analysis ended before it knew a stream's details. */
+const MISSING_PARAMETERS = /incorrect codec parameters/i;
+
 // Players reload the live playlist every few seconds; a viewer silent for this long has left.
 const VIEWER_TIMEOUT_MS = 45_000;
 const SWEEP_MS = 10_000;
@@ -89,9 +101,13 @@ export async function startLive(
   // Only other devices need asking; this client's own leftover players (reload, other tab) are just replaced.
   const others = current ? countClients(current, clientId) : 0;
   if (others > 0 && !takeover) throw new LiveBusyError({ ...liveInfo(clientId)!, viewers: others });
+  // Timed for the start log: a stream being replaced must stop (and free the provider connection) first.
+  const stopStartedAt = Date.now();
+  const hadStream = current !== null;
   await stopLiveSession(others > 0 ? "Taken over by another device" : "Switched to another channel");
+  const stopMs = hadStream ? Date.now() - stopStartedAt : null;
 
-  const entry = await openSession(channel, new Map(), (e) => addViewer(e, clientId));
+  const entry = await openSession(channel, new Map(), (e) => addViewer(e, clientId), true, Date.now(), stopMs);
   return entry.result;
 }
 
@@ -104,6 +120,9 @@ export async function startLive(
  * tracks as it starts. If the track numbers differ (first watch of a channel with several tracks, or the channel
  * changed), ffmpeg is stopped right away and the session opened once more with the right ones. If only their
  * languages differ, the renditions are relabelled: the master playlist is built per request.
+ *
+ * A channel watched before is analysed for a short time only (SHORT_ANALYSIS_US). If ffmpeg then fails to start
+ * for lack of a stream's details, the channel is opened again with full analysis, which it keeps from then on.
  */
 async function openSession<T>(
   channel: { id: number; name: string },
@@ -111,12 +130,25 @@ async function openSession<T>(
   onCreated: (entry: Current) => T,
   retry = true,
   firstStartedAt = Date.now(),
+  /** How long stopping the stream this one replaces took (for the start log), or null if there was none. */
+  stopMs: number | null = null,
 ): Promise<{ entry: Current; result: T }> {
   const initialViewers = new Map(viewers);
   const layout = liveLayout(channel.id);
   const parser = createTrackParser();
+  const known = channelAudio.get(channel.id)?.tracks;
+  const shortAnalysis = !!known?.length && !needsFullAnalysis.has(channel.id);
+  let missingParameters = false;
+  let stderrTail = "";
   const learnTracks = (tracks: ParsedTracks) => {
-    channelAudio.saveTracks(channel.id, tracks.audio);
+    // A short analysis may end before an audio track's details (codec, channel layout) show: keep the saved ones.
+    const audio = shortAnalysis
+      ? tracks.audio.map((t) => {
+          const before = known?.find((k) => k.index === t.index && k.language === t.language);
+          return before ? { ...t, codec: t.codec || before.codec, channels: t.channels || before.channels } : t;
+        })
+      : tracks.audio;
+    channelAudio.saveTracks(channel.id, audio);
     channelSubtitles.saveTracks(channel.id, tracks.subtitles);
     // Players get the master playlist only after the first playlists exist, by when this is known.
     layout.codecs = streamCodecs(tracks.video, layout.audio.length > 0);
@@ -131,7 +163,7 @@ async function openSession<T>(
     const seen = channelAudio.get(channel.id)?.tracks;
     return seen?.length && layoutKey(seen) !== layoutKey(layout.audio) ? AUDIO_CHANGED : null;
   };
-  const reopen = () => openSession(channel, initialViewers, onCreated, false, firstStartedAt);
+  const reopen = () => openSession(channel, initialViewers, onCreated, false, firstStartedAt, stopMs);
   let started = false;
   let analysedAt: number | null = null;
   const session = new HlsSession(
@@ -142,6 +174,7 @@ async function openSession<T>(
       "-reconnect_streamed", "1",
       "-reconnect_on_network_error", "1",
       "-reconnect_delay_max", "10",
+      ...(shortAnalysis ? ["-analyzeduration", SHORT_ANALYSIS_US] : []),
       "-i", streamUrl(channel.id),
     ],
     layout,
@@ -152,6 +185,9 @@ async function openSession<T>(
     {
       // The live stream is the only connection to the provider, so learn the channel's tracks from it.
       onStderr: (chunk) => {
+        // With the previous chunk's end, so a message split between chunks is still found.
+        if (MISSING_PARAMETERS.test(stderrTail + chunk)) missingParameters = true;
+        stderrTail = chunk.slice(-200);
         const tracks = parser.push(chunk);
         if (!tracks) return;
         analysedAt = Date.now();
@@ -175,6 +211,11 @@ async function openSession<T>(
     if (tracks) learnTracks(tracks);
     if (current === entry) current = null;
     await session.stop("Failed to start live stream");
+    if (shortAnalysis && missingParameters) {
+      console.log(`[live] channel ${channel.id}: too little analysed to start; starting again with full analysis`);
+      needsFullAnalysis.add(channel.id);
+      return openSession(channel, initialViewers, onCreated, retry, firstStartedAt, stopMs);
+    }
     if (retry && tracksChanged()) {
       console.log(`[live] channel ${channel.id}: tracks changed since last watched; starting again`);
       return reopen();
@@ -189,16 +230,26 @@ async function openSession<T>(
     return reopen();
   }
   started = true;
-  logStartup(channel.id, session.dir, firstStartedAt, analysedAt, !retry);
+  logStartup(channel.id, session.dir, firstStartedAt, analysedAt, !retry, stopMs, shortAnalysis);
   return { entry, result };
 }
 
 /**
- * Logs how long a live start took, from the viewer's request, to see where the time goes: ffmpeg connecting to the
- * provider and analysing the stream ("analysed"), then the first segment of every playlist completing ("ready").
- * The first video segment's length shows how far past the target the first keyframe came.
+ * Logs how long a live start took, to see where the time goes: stopping the stream it replaces ("stopped
+ * previous": ffmpeg exiting frees the provider connection), then, from the new ffmpeg's start, connecting to the
+ * provider and analysing the stream ("analysed") and the first segment of every playlist completing ("ready").
+ * "total" is the whole wait of the viewer's request. The first video segment's length shows how far past the
+ * target the first keyframe came.
  */
-function logStartup(channelId: number, dir: string, startedAt: number, analysedAt: number | null, restarted: boolean): void {
+function logStartup(
+  channelId: number,
+  dir: string,
+  startedAt: number,
+  analysedAt: number | null,
+  restarted: boolean,
+  stopMs: number | null,
+  shortAnalysis: boolean,
+): void {
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
   let firstSegment = "?";
   try {
@@ -208,8 +259,13 @@ function logStartup(channelId: number, dir: string, startedAt: number, analysedA
     // Only informational.
   }
   const analysed = analysedAt === null ? "?" : secs(analysedAt - startedAt);
+  const readyMs = Date.now() - startedAt;
+  const stopped = stopMs === null ? "" : `stopped previous ${secs(stopMs)}, `;
   const note = restarted ? " (opened twice: the times include the first attempt)" : "";
-  console.log(`[live] channel ${channelId} started: analysed ${analysed}, ready ${secs(Date.now() - startedAt)}, first segment ${firstSegment}${note}`);
+  console.log(
+    `[live] channel ${channelId} started: ${stopped}analysed ${analysed} (${shortAnalysis ? "short" : "full"}), ready ${secs(readyMs)}, ` +
+      `first segment ${firstSegment}; total ${secs((stopMs ?? 0) + readyMs)}${note}`,
+  );
 }
 
 /**
