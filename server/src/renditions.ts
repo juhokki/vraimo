@@ -59,6 +59,21 @@ export function renditionOutputArgs(dir: string, audioIndexes: number[], mode: P
   ];
 }
 
+/**
+ * ffmpeg output options for live TV's MPEG-TS stream on stdout (shared by TsFanout): the same tracks as the
+ * renditions, in one stream that a player starts at its first keyframe instead of a whole segment. Packets are
+ * flushed as written, so they reach players without waiting for ffmpeg's output buffer to fill.
+ */
+export function liveTsOutputArgs(audioIndexes: number[]): string[] {
+  return [
+    "-map", "0:v:0?", "-c:v", "copy",
+    ...audioIndexes.flatMap((i) => ["-map", `0:a:${i}`]),
+    "-map", "0:s?", "-c:s", "copy",
+    ...(audioIndexes.length > 0 ? ["-c:a", "aac", "-ac", "2", "-b:a", "160k"] : []),
+    "-f", "mpegts", "-flush_packets", "1", "pipe:1",
+  ];
+}
+
 /** Every playlist a layout writes; players get the master only once all of them exist. */
 export const layoutPlaylists = (layout: RenditionLayout) => [MAIN_PLAYLIST, ...layout.audio.map((a) => audioPlaylist(a.index))];
 

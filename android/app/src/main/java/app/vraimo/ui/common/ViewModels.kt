@@ -240,7 +240,9 @@ class ChannelDetailViewModel(
                 livePaused = false
                 live = session
                 store.myLive.value = MyLive(session.sessionId, channelId)
-                controller.play(api.resolve(session.playlistUrl), null)
+                // The MPEG-TS stream starts at its next keyframe; stop reasons come from the playlist (CHD-04, CHD-13).
+                val playlist = api.resolve(session.playlistUrl)
+                controller.play(session.streamUrl?.let(api::resolve) ?: playlist, null, statusUrl = playlist)
                 // The server learns the channel's tracks from the stream.
                 audio.refresh()
                 subtitles.refresh()

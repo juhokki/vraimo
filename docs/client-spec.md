@@ -191,9 +191,11 @@ whole screen with the video, immersive and in landscape on phones.
   - Don't autoplay again when the page is reloaded or reached with back or forward navigation.
 - [ ] **CHD-04 Starting live TV.** Send `POST /api/live/:channelId`. If this client already has a viewer id
   (playing before, or switching channel), pass it as `replaces`, so the client never counts as "another
-  device" to itself.
+  device" to itself. A client that plays `streamUrl` (below) passes `format: "ts"`.
   - Show "Starting live stream…" while waiting.
-  - Play the returned `playlistUrl` as-is with an HLS player (see [keep-alive](#live-tv)).
+  - Play the returned `streamUrl` (a live MPEG-TS stream) as-is when the client's player can play a
+    progressive TS stream (Android): it starts at the stream's next keyframe instead of waiting for a whole HLS
+    segment. Otherwise (web) play `playlistUrl` as-is with an HLS player. See [keep-alive](#live-tv).
   - After it starts, load the channel's audio and subtitle tracks again, because the server learns them
     from the stream.
 - [ ] **CHD-05 Taking over from another device.** If starting fails with 409 and `details.code` is
@@ -228,7 +230,9 @@ whole screen with the video, immersive and in landscape on phones.
   with the new ones), load the track lists again and rejoin silently with CHD-04. Don't show an error.
   Choosing audio or subtitles never restarts the stream (CHD-15).
 - [ ] **CHD-13 Other stream failures.** When the player hits an error it can't recover from itself, fetch
-  the playlist URL to ask the server why (this also keeps the viewer alive).
+  the playlist URL to ask the server why (this also keeps the viewer alive). A client playing `streamUrl`
+  asks `playlistUrl` too, and treats the end of the TS stream as such an error: a live stream only ends when
+  the server stops it or the connection breaks.
   - **The server gives a reason** (a 4xx answer, e.g. `Taken over by another device`,
     `Stopped: no viewers`): playback has ended; continue below.
   - **No reason** (the playlist still answers, a 5xx or 429, or a network error): it's a hiccup. Keep the
@@ -244,7 +248,8 @@ whole screen with the video, immersive and in landscape on phones.
 
 Audio and subtitles are chosen in a settings dialog, opened from a button in the player controls. The live
 stream carries every audio track of the channel as its own HLS audio rendition (listed in the master playlist)
-and every subtitle track as DVB subtitles, so each player plays the chosen ones itself. DVB subtitles are
+and every subtitle track as DVB subtitles, so each player plays the chosen ones itself. The MPEG-TS stream
+(`streamUrl`) carries the same tracks: every audio track as its own AAC stream, and every DVB subtitle stream. DVB subtitles are
 bitmaps inside the video segments: Android's player draws them, and the web client decodes them itself
 (browsers and hls.js can't) and draws them over the video. When the web falls back to the browser's native
 HLS player (hls.js can't run), it shows no subtitles: there the button and dialog are about audio only and
@@ -481,10 +486,16 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
 
 ### Live TV
 
-- `POST /api/live/:channelId` with body `{ takeover?: boolean, replaces?: uuid }` returns
-  `{ sessionId, playlistUrl }`. `sessionId` is this client's viewer id.
-- **Keep-alive:** the playlist URL carries `?viewer=<sessionId>`. Every playlist reload keeps the viewer
-  alive, which normal HLS playback does on its own. A viewer that sends nothing for **45 seconds** is
+- `POST /api/live/:channelId` with body `{ takeover?: boolean, replaces?: uuid, format?: "hls" | "ts" }` returns
+  `{ sessionId, playlistUrl, streamUrl }`. `sessionId` is this client's viewer id. `playlistUrl` is the HLS
+  master playlist; `streamUrl` is the same stream as one live MPEG-TS stream (video, every audio track as AAC,
+  every DVB subtitle stream). A client joining a running stream gets it from its latest keyframe. The server
+  sends it at real-time pace, a few seconds ahead of playback, even when the provider sends faster; a client
+  that stops reading is disconnected. The answer
+  comes once the requested `format` can be played: with `hls` (the default) once every HLS playlist exists,
+  with `ts` once the MPEG-TS stream has its first keyframe, which is usually seconds sooner.
+- **Keep-alive:** both URLs carry `?viewer=<sessionId>`. Every playlist reload keeps the viewer alive, which
+  normal HLS playback does on its own, and so does an open `streamUrl` connection while data flows. A viewer that sends nothing for **45 seconds** is
   dropped, and the stream stops when no viewers are left. Always request the exact URL returned.
 - `DELETE /api/live/:sessionId` removes this viewer.
 - 409 errors carry `details.code`:
@@ -501,7 +512,8 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
 ### Stream stop reasons
 
 When the server stops an HLS stream, requests for it return **410** with `{ "error": "<reason>" }`. To find
-out why playback stopped, fetch the playlist URL again and read the reason.
+out why playback stopped, fetch the playlist URL again and read the reason. A live `streamUrl` just ends when
+the stream stops; fetch `playlistUrl` for the reason.
 
 | Reason | Stream | What the client does |
 | --- | --- | --- |

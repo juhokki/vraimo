@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { channelAudio, channelSubtitles } from "./db.js";
-import { HlsSession, playlistUrl } from "./hls.js";
-import { MAIN_PLAYLIST, streamCodecs, type RenditionLayout } from "./renditions.js";
+import { HlsSession, playlistUrl, tsStreamUrl } from "./hls.js";
+import { liveTsOutputArgs, MAIN_PLAYLIST, streamCodecs, type RenditionLayout } from "./renditions.js";
 import { isRecording } from "./scheduler.js";
 import { createTrackParser, resolveAudioIndex, type ParsedTracks } from "./tracks.js";
+import { TsFanout } from "./tsFanout.js";
 import { streamUrl } from "./xtream.js";
 
 /**
@@ -81,22 +82,48 @@ export interface StartOptions {
   replaces?: string;
   /** Stable id of the browser/device; players without one each count as their own client. */
   clientId?: string;
+  /**
+   * What the client plays, so the answer comes once that can start: "hls" (playlistUrl) once every playlist
+   * exists, "ts" (streamUrl) once the MPEG-TS stream has its first keyframe.
+   */
+  format?: LiveFormat;
 }
 
-function addViewer(c: Current, clientId: string): { sessionId: string; playlistUrl: string } {
+export type LiveFormat = "hls" | "ts";
+
+export interface LiveStart {
+  sessionId: string;
+  playlistUrl: string;
+  streamUrl: string;
+}
+
+function addViewer(c: Current, clientId: string): LiveStart {
   const viewerId = randomUUID();
   c.viewers.set(viewerId, { clientId, lastSeen: Date.now() });
-  return { sessionId: viewerId, playlistUrl: `${playlistUrl(c.session)}?viewer=${viewerId}` };
+  return {
+    sessionId: viewerId,
+    playlistUrl: `${playlistUrl(c.session)}?viewer=${viewerId}`,
+    streamUrl: `${tsStreamUrl(c.session)}?viewer=${viewerId}`,
+  };
 }
+
+/** Waits until a session can be played in `format`. */
+const waitForFormat = (session: HlsSession, format: LiveFormat) =>
+  format === "ts" ? session.waitForTsStream() : session.waitForPlaylist();
 
 export async function startLive(
   channel: { id: number; name: string },
-  { takeover = false, replaces, clientId = randomUUID() }: StartOptions = {},
-): Promise<{ sessionId: string; playlistUrl: string }> {
+  { takeover = false, replaces, clientId = randomUUID(), format = "hls" }: StartOptions = {},
+): Promise<LiveStart> {
   if (isRecording()) throw new LiveConflictError("A recording is in progress; live TV is unavailable");
   if (current && replaces) current.viewers.delete(replaces);
 
-  if (current?.channelId === channel.id && current.session.running) return addViewer(current, clientId);
+  if (current?.channelId === channel.id && current.session.running) {
+    // The stream may still be starting for a client of the other format.
+    const result = addViewer(current, clientId);
+    await waitForFormat(current.session, format);
+    return result;
+  }
 
   // Only other devices need asking; this client's own leftover players (reload, other tab) are just replaced.
   const others = current ? countClients(current, clientId) : 0;
@@ -107,7 +134,7 @@ export async function startLive(
   await stopLiveSession(others > 0 ? "Taken over by another device" : "Switched to another channel");
   const stopMs = hadStream ? Date.now() - stopStartedAt : null;
 
-  const entry = await openSession(channel, new Map(), (e) => addViewer(e, clientId), true, Date.now(), stopMs);
+  const entry = await openSession(channel, new Map(), (e) => addViewer(e, clientId), format, true, Date.now(), stopMs);
   return entry.result;
 }
 
@@ -123,11 +150,15 @@ export async function startLive(
  *
  * A channel watched before is analysed for a short time only (SHORT_ANALYSIS_US). If ffmpeg then fails to start
  * for lack of a stream's details, the channel is opened again with full analysis, which it keeps from then on.
+ *
+ * Besides the HLS renditions, ffmpeg writes the same stream as one MPEG-TS stream (TsFanout). It returns once the
+ * starting viewer's `format` can be played.
  */
 async function openSession<T>(
   channel: { id: number; name: string },
   viewers: Current["viewers"],
   onCreated: (entry: Current) => T,
+  format: LiveFormat,
   retry = true,
   firstStartedAt = Date.now(),
   /** How long stopping the stream this one replaces took (for the start log), or null if there was none. */
@@ -163,7 +194,8 @@ async function openSession<T>(
     const seen = channelAudio.get(channel.id)?.tracks;
     return seen?.length && layoutKey(seen) !== layoutKey(layout.audio) ? AUDIO_CHANGED : null;
   };
-  const reopen = () => openSession(channel, initialViewers, onCreated, false, firstStartedAt, stopMs);
+  const reopen = () => openSession(channel, initialViewers, onCreated, format, false, firstStartedAt, stopMs);
+  const tsStream = new TsFanout();
   let started = false;
   let analysedAt: number | null = null;
   const session = new HlsSession(
@@ -197,6 +229,7 @@ async function openSession<T>(
         if (!started && retry) void session.stop(AUDIO_CHANGED);
         else if (started) void restartLive(channel.id).catch((err) => console.error("[live] restart failed:", err));
       },
+      stdoutOutput: { args: liveTsOutputArgs(layout.audio.map((a) => a.index)), stream: tsStream },
     },
   );
   const entry: Current = { session, channelId: channel.id, channelName: channel.name, viewers };
@@ -204,7 +237,7 @@ async function openSession<T>(
   const result = onCreated(entry);
   session.start();
   try {
-    await session.waitForPlaylist();
+    await waitForFormat(session, format);
   } catch (err) {
     // ffmpeg has exited, so all of its output has been read.
     const tracks = parser.finish();
@@ -214,7 +247,7 @@ async function openSession<T>(
     if (shortAnalysis && missingParameters) {
       console.log(`[live] channel ${channel.id}: too little analysed to start; starting again with full analysis`);
       needsFullAnalysis.add(channel.id);
-      return openSession(channel, initialViewers, onCreated, retry, firstStartedAt, stopMs);
+      return openSession(channel, initialViewers, onCreated, format, retry, firstStartedAt, stopMs);
     }
     if (retry && tracksChanged()) {
       console.log(`[live] channel ${channel.id}: tracks changed since last watched; starting again`);
@@ -230,41 +263,49 @@ async function openSession<T>(
     return reopen();
   }
   started = true;
-  logStartup(channel.id, session.dir, firstStartedAt, analysedAt, !retry, stopMs, shortAnalysis);
+  const answeredAt = Date.now();
+  // The log waits for the HLS playlists too, to compare both formats.
+  session.waitForPlaylist().then(
+    () => logStartup({ channelId: channel.id, session, startedAt: firstStartedAt, analysedAt, answeredAt, format, restarted: !retry, stopMs, shortAnalysis }),
+    () => {},
+  );
   return { entry, result };
 }
 
 /**
  * Logs how long a live start took, to see where the time goes: stopping the stream it replaces ("stopped
  * previous": ffmpeg exiting frees the provider connection), then, from the new ffmpeg's start, connecting to the
- * provider and analysing the stream ("analysed") and the first segment of every playlist completing ("ready").
- * "total" is the whole wait of the viewer's request. The first video segment's length shows how far past the
- * target the first keyframe came.
+ * provider and analysing the stream ("analysed"), the MPEG-TS stream's first keyframe (players of `streamUrl` can
+ * start) and the first segment of every playlist completing (HLS players can start). "waited" is the whole wait of
+ * the viewer's request, in its format. The first video segment's length shows how far past the target the first
+ * keyframe after it came.
  */
-function logStartup(
-  channelId: number,
-  dir: string,
-  startedAt: number,
-  analysedAt: number | null,
-  restarted: boolean,
-  stopMs: number | null,
-  shortAnalysis: boolean,
-): void {
+function logStartup(s: {
+  channelId: number;
+  session: HlsSession;
+  startedAt: number;
+  analysedAt: number | null;
+  answeredAt: number;
+  format: LiveFormat;
+  restarted: boolean;
+  stopMs: number | null;
+  shortAnalysis: boolean;
+}): void {
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
   let firstSegment = "?";
   try {
-    const m = /#EXTINF:([\d.]+)/.exec(fs.readFileSync(path.join(dir, MAIN_PLAYLIST), "utf8"));
+    const m = /#EXTINF:([\d.]+)/.exec(fs.readFileSync(path.join(s.session.dir, MAIN_PLAYLIST), "utf8"));
     if (m) firstSegment = `${Number(m[1]).toFixed(1)} s`;
   } catch {
     // Only informational.
   }
-  const analysed = analysedAt === null ? "?" : secs(analysedAt - startedAt);
-  const readyMs = Date.now() - startedAt;
-  const stopped = stopMs === null ? "" : `stopped previous ${secs(stopMs)}, `;
-  const note = restarted ? " (opened twice: the times include the first attempt)" : "";
+  const since = (at: number | null | undefined) => (at == null ? "?" : secs(at - s.startedAt));
+  const stopped = s.stopMs === null ? "" : `stopped previous ${secs(s.stopMs)}, `;
+  const note = s.restarted ? " (opened twice: the times include the first attempt)" : "";
   console.log(
-    `[live] channel ${channelId} started: ${stopped}analysed ${analysed} (${shortAnalysis ? "short" : "full"}), ready ${secs(readyMs)}, ` +
-      `first segment ${firstSegment}; total ${secs((stopMs ?? 0) + readyMs)}${note}`,
+    `[live] channel ${s.channelId} started: ${stopped}analysed ${since(s.analysedAt)} (${s.shortAnalysis ? "short" : "full"}), ` +
+      `first keyframe ${since(s.session.tsStream?.firstKeyframeAt)}, playlists ready ${since(Date.now())}, ` +
+      `first segment ${firstSegment}; waited ${secs((s.stopMs ?? 0) + s.answeredAt - s.startedAt)} (${s.format})${note}`,
   );
 }
 
@@ -285,7 +326,7 @@ async function restartLive(channelId: number): Promise<void> {
   if (!old || old.channelId !== channelId || isRecording()) return;
   current = null;
   await old.session.stop(AUDIO_CHANGED);
-  await openSession({ id: old.channelId, name: old.channelName }, old.viewers, () => undefined);
+  await openSession({ id: old.channelId, name: old.channelName }, old.viewers, () => undefined, "hls");
 }
 
 /** A viewer leaves; the stream stops when nobody is left. Ids of the HLS session itself stop it outright. */

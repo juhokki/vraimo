@@ -141,11 +141,13 @@ class VraimoApi(val baseUrl: HttpUrl, private val client: OkHttpClient) {
     /**
      * Joins or starts live TV. [replaces] is this device's previous viewer id (rejoin, retry), so it never
      * counts as "another device" to itself; [takeover] stops another device's channel (after asking).
+     * Asks for the MPEG-TS stream (spec CHD-04), so the server answers as soon as it can be played.
      */
     suspend fun startLive(channelId: Int, takeover: Boolean = false, replaces: String? = null): StreamSession {
         val body = buildJsonObject {
             if (takeover) put("takeover", true)
             replaces?.let { put("replaces", it) }
+            put("format", "ts")
         }
         return request("/api/live/$channelId", StreamSession.serializer(), "POST", body.toString())!!
     }

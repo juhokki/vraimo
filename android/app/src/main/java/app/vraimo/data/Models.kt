@@ -100,9 +100,17 @@ data class EpgProgramme(
 @Serializable
 data class NowNext(val now: EpgProgramme? = null, val next: EpgProgramme? = null)
 
-/** Live session or recording playback session. */
+/**
+ * Live session or recording playback session. [streamUrl]: live TV's MPEG-TS stream (null from a server without
+ * one, and for recordings); its stop reasons are read from [playlistUrl].
+ */
 @Serializable
-data class StreamSession(val sessionId: String, val playlistUrl: String, val inProgress: Boolean = false)
+data class StreamSession(
+    val sessionId: String,
+    val playlistUrl: String,
+    val streamUrl: String? = null,
+    val inProgress: Boolean = false,
+)
 
 @Serializable
 data class ActiveRecording(

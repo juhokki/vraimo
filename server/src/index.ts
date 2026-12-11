@@ -28,8 +28,12 @@ app.use("/api/epg", epgRouter);
 app.use("/api/favorites", favoritesRouter);
 app.use("/api/live", liveRouter);
 app.get("/api/hls/:sessionId/:file", (req, res) => {
-  touchLiveViewer(req.params.sessionId, req.query.viewer);
-  serveHlsFile(req.params.sessionId, req.params.file, res, typeof req.query.viewer === "string" ? req.query.viewer : undefined);
+  const { sessionId } = req.params;
+  touchLiveViewer(sessionId, req.query.viewer);
+  // An open live MPEG-TS stream keeps its viewer alive as data flows.
+  serveHlsFile(sessionId, req.params.file, res, typeof req.query.viewer === "string" ? req.query.viewer : undefined, () =>
+    touchLiveViewer(sessionId, req.query.viewer),
+  );
 });
 app.get("/api/vod/:id/:file", (req, res) => serveVodFile(req.params.id, req.params.file, res));
 app.use("/api", () => {

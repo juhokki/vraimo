@@ -1,6 +1,7 @@
 package app.vraimo.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -13,9 +14,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import app.vraimo.data.parseErrorBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +62,12 @@ fun <T> trackPick(tracks: List<T>, index: Int?, indexOf: (T) -> Int, languageOf:
     return TrackPick(language, tracks.filter { languageOf(it) == language }.indexOf(track))
 }
 
+/**
+ * Media buffered before playback starts. Lower than ExoPlayer's default (2.5 s), so live TV starts sooner: the
+ * server sends a live stream from its latest keyframe and then in real time. After a stall the default applies.
+ */
+private const val BUFFER_FOR_PLAYBACK_MS = 1_000
+
 /** Why a stream failed; [explained] = the server gave a reason (4xx), so retrying won't help. */
 private data class Failure(val status: Int?, val message: String, val explained: Boolean)
 
@@ -73,7 +85,24 @@ class PlaybackController(
     private val sourceFactory = HlsMediaSource.Factory(OkHttpDataSource.Factory(http))
         .setExtractorFactory(MultiTrackHlsExtractorFactory())
 
+    // Live TV's MPEG-TS stream (spec CHD-04). Its TS reader keeps every subtitle stream (single PMT mode), and
+    // closed captions only as declared (none), instead of an empty CEA-608 track.
+    private val tsSourceFactory = ProgressiveMediaSource.Factory(
+        OkHttpDataSource.Factory(http),
+        DefaultExtractorsFactory().setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS,
+        ),
+    )
+
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        .setLoadControl(
+            DefaultLoadControl.Builder().setBufferDurationsMs(
+                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            ).build(),
+        )
         .setHandleAudioBecomingNoisy(true)
         .build()
         .apply { setWakeMode(C.WAKE_MODE_NETWORK) }
@@ -83,6 +112,10 @@ class PlaybackController(
     var onEnded: (() -> Unit)? = null
 
     private var src: String? = null
+    /** Where to ask why the stream failed (the playlist, for the MPEG-TS stream); null = [src]. */
+    private var statusUrl: String? = null
+    /** [src] is live TV's MPEG-TS stream: it only ends when it stops, and reconnects as a new stream. */
+    private var liveTs = false
     private var startPositionMs: Long? = null
     private var enforced = false
     private var mediaRetried = false
@@ -151,7 +184,9 @@ class PlaybackController(
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) onEnded?.invoke()
+                if (state != Player.STATE_ENDED) return
+                // A live stream ends only when the server stops it or the connection breaks: ask why (CHD-13).
+                if (liveTs) recover(generation, null) else onEnded?.invoke()
             }
 
             override fun onPlayerError(error: PlaybackException) = handleError(error)
@@ -179,7 +214,8 @@ class PlaybackController(
 
     /**
      * Which audio track to play (spec CHD-15, PLY-09); null = the stream's default. Streams carry every audio track
-     * as its own HLS rendition, so this switches at once, without touching the stream.
+     * (as its own HLS rendition, or its own stream in live TV's MPEG-TS), so this switches at once, without touching
+     * the stream.
      */
     fun setAudio(pick: TrackPick?) {
         audio = pick
@@ -232,22 +268,39 @@ class PlaybackController(
     var lastPositionSeconds = 0.0
         private set
 
-    /** @param startSeconds where to start; null = live edge. */
-    fun play(url: String, startSeconds: Double?) {
+    /**
+     * @param startSeconds where to start; null = live edge.
+     * @param statusUrl where to ask why the stream failed, when not [url] itself (live TV's MPEG-TS stream).
+     */
+    fun play(url: String, startSeconds: Double?, statusUrl: String? = null) {
         generation++
         src = url
+        this.statusUrl = statusUrl
+        liveTs = Uri.parse(url).lastPathSegment?.endsWith(".ts") == true
         startPositionMs = startSeconds?.let { (it * 1000).toLong() }
         enforced = false
         mediaRetried = false
         attempt = 0
         recovering = false
         _reconnecting.value = false
-        val item = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-        val source = sourceFactory.createMediaSource(item)
         val start = startPositionMs
-        if (start != null) player.setMediaSource(source, start) else player.setMediaSource(source)
+        if (start != null) player.setMediaSource(createSource(url), start) else player.setMediaSource(createSource(url))
         player.prepare()
         player.playWhenReady = true
+    }
+
+    private fun createSource(url: String): MediaSource =
+        if (liveTs) {
+            tsSourceFactory.createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.VIDEO_MP2T).build())
+        } else {
+            sourceFactory.createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+        }
+
+    /** Loads the stream again after a failure. The MPEG-TS stream is opened anew: the server sends it from its latest keyframe. */
+    private fun reload() {
+        val url = src ?: return
+        if (liveTs) player.setMediaSource(createSource(url))
+        player.prepare()
     }
 
     fun stop() {
@@ -288,7 +341,7 @@ class PlaybackController(
             error.errorCode in 4000..4999 && !mediaRetried -> {
                 // Like hls.recoverMediaError(): one retry for decoder trouble.
                 mediaRetried = true
-                player.prepare()
+                reload()
                 return
             }
         }
@@ -310,9 +363,9 @@ class PlaybackController(
      * ends playback; anything else (network trouble, playlist still fine) is retried with backoff while
      * the last frame stays on screen. Fetching the playlist also keeps this viewer alive meanwhile.
      */
-    private fun recover(gen: Int, error: PlaybackException) {
+    private fun recover(gen: Int, error: PlaybackException?) {
         if (recovering) return
-        val url = src ?: return
+        val url = statusUrl ?: src ?: return
         recovering = true
         scope.launch {
             val failure = describeFailure(url, error)
@@ -326,7 +379,7 @@ class PlaybackController(
             _reconnecting.value = true
             delay(RETRY_DELAYS_MS[attempt++])
             recovering = false
-            if (gen == generation) player.prepare()
+            if (gen == generation) reload()
         }
     }
 
@@ -341,13 +394,13 @@ class PlaybackController(
 
     private fun isExplained(code: Int) = code in 400..499 && code != 429
 
-    private suspend fun describeFailure(url: String, error: PlaybackException): Failure =
+    private suspend fun describeFailure(url: String, error: PlaybackException?): Failure =
         withContext(Dispatchers.IO) {
             try {
                 http.newCall(Request.Builder().url(url).build()).execute().use { res ->
                     when {
                         // The stream is fine, but this device can't decode it: retrying won't help.
-                        res.isSuccessful && error.errorCode in 4000..4999 ->
+                        res.isSuccessful && error != null && error.errorCode in 4000..4999 ->
                             Failure(null, "This device could not decode the video (${error.errorCodeName})", true)
                         res.isSuccessful -> Failure(null, CONNECTION_LOST, false)
                         else -> Failure(

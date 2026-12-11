@@ -11,6 +11,7 @@ const startSchema = z
   .object({
     takeover: z.boolean().optional(),
     replaces: z.uuid().optional(),
+    format: z.enum(["hls", "ts"]).optional(),
   })
   .default({});
 
