@@ -202,6 +202,10 @@ Categories and a programme guide for the channels in the selected category.
     ([CHD-13](#4-channel-page), after its reconnect attempts), "Live TV stopped · ‹reason›". Choosing the
     selected cell again opens the channel page as usual; choosing it after a failure retries the preview
     instead.
+  - On the web, the player and the programme title (or "No programme") are clickable while something is
+    selected: clicking either opens the [channel page](#4-channel-page) and starts live playback, as
+    choosing the selected cell does ([CH-17](#3-channels-page)). The player isn't clickable while it shows
+    a failure. Both show a pointer cursor; the title is a keyboard-focusable button.
   - Opening another category clears the selection and stops the preview.
 - [ ] **CH-21 Keeping the preview.** Leaving the guide (opening a channel, another page, or the app going
   to the background) stops the preview player and parks its viewer ([server rules](#live-tv)), so opening

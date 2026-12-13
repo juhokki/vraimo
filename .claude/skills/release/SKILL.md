@@ -1,21 +1,23 @@
 ---
 name: release
-description: Cut a new vraimo release (server, web client, Android APK, docs badge, git tag and GitHub release) following docs/release.md. Takes the version number as an argument, e.g. /release 0.3.0.
+description: Cut a new vraimo release (server, web client, Android APK, docs badge, git tag and GitHub release) following docs/RELEASE.md. Takes the version number as an argument, e.g. /release 0.3.0.
 argument-hint: <version e.g. 0.3.0>
 disable-model-invocation: true
 ---
 
 # Release vraimo $ARGUMENTS
 
-Follow [docs/release.md](../../../docs/release.md) to release version `$ARGUMENTS`. In the steps below, `VERSION` means `$ARGUMENTS`.
+Follow [docs/RELEASE.md](../../../docs/RELEASE.md) to release version `$ARGUMENTS`. In the steps below, `VERSION` means `$ARGUMENTS`.
 
 ## 0. Preflight
 
 - If no version was given, or it isn't `MAJOR.MINOR.PATCH` (no leading `v`), stop and ask for it.
-- Read `docs/release.md` again in case it changed since this skill was written; if it differs from these steps, follow the doc and say what differed.
+- Read `docs/RELEASE.md` again in case it changed since this skill was written; if it differs from these steps, follow the doc and say what differed.
 - Check that the current version in root `package.json` is lower than VERSION.
 - Check that `git status` is clean and the branch is `master`. If not, stop and ask.
 - Check that `git tag -l vVERSION` returns nothing.
+- Check that `gh auth status` shows a logged-in account. If not, ask the user to run `! gh auth login` (GitHub.com, HTTPS, authenticate Git: yes).
+- Check that `vraimo.storeFile` in `android/local.properties` points to a file that exists. If it doesn't, stop and ask: never create a new keystore without the user's say-so, because installed apps won't accept an update signed with a different key.
 
 ## 1. Server and web client
 
@@ -32,9 +34,7 @@ In `android/app/build.gradle.kts`, inside `defaultConfig`:
 - increase `versionCode` by one
 - set `versionName = "VERSION"`
 
-(Find the lines by name; the line numbers in docs/release.md may be stale.)
-
-Build the release APK. Set `JAVA_HOME` to Android Studio's bundled JBR, then from `android/` run `./gradlew assembleRelease` (on Windows, `gradlew.bat assembleRelease`).
+Build the release APK. Set `JAVA_HOME` to Android Studio's bundled JBR, then from `android/` run `bash ./gradlew assembleRelease` (on Windows, `gradlew.bat assembleRelease`). On Linux the JBR is usually `/snap/android-studio/current/jbr`.
 
 Use a long timeout. Stop if the build fails. Confirm `android/app/build/outputs/apk/release/app-release.apk` exists afterwards.
 

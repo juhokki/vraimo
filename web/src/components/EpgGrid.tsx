@@ -186,6 +186,7 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
         selection={selection}
         retryKey={retryKey}
         onFailedChange={(failed) => (previewFailed.current = failed)}
+        onOpen={() => selection && open(selection.channel)}
         now={now}
       />
       <div className="epg-grid-wrap" ref={wrapRef} aria-busy={showLoading}>

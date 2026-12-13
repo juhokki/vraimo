@@ -25,6 +25,8 @@ interface Props {
   retryKey: number;
   /** Whether the preview has failed, so choosing the selected cell retries it instead of opening the channel. */
   onFailedChange: (failed: boolean) => void;
+  /** Opens the selected channel's page (clicking the player or the title). */
+  onOpen: () => void;
   now: number;
 }
 
@@ -35,7 +37,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
  * details. Its viewer is parked when the selection changes or the guide goes, so the next start (another
  * selection, or the channel page) takes the stream over instead of restarting it.
  */
-export default function GuidePreview({ selection, retryKey, onFailedChange, now }: Props) {
+export default function GuidePreview({ selection, retryKey, onFailedChange, onOpen, now }: Props) {
   const channel = selection?.channel ?? null;
   const channelId = channel?.id ?? null;
   const [session, setSession] = useState<StreamSession | null>(null);
@@ -117,7 +119,11 @@ export default function GuidePreview({ selection, retryKey, onFailedChange, now 
 
   return (
     <div className="guide-preview">
-      <div className="guide-preview-player">
+      <div
+        className={`guide-preview-player${channel && !message ? " clickable" : ""}`}
+        // Mouse only: the title button is the keyboard way to open the channel.
+        onClick={channel && !message ? onOpen : undefined}
+      >
         {session && !message ? (
           <VideoPlayer
             key={session.sessionId}
@@ -157,7 +163,9 @@ export default function GuidePreview({ selection, retryKey, onFailedChange, now 
               <ChannelLogo src={channel.logo} />
               <span className="truncate">{channel.name}</span>
             </div>
-            <strong className="guide-preview-title">{programme?.title ?? "No programme"}</strong>
+            <button type="button" className="guide-preview-title" onClick={onOpen} title={`Watch ${channel.name}`}>
+              {programme?.title ?? "No programme"}
+            </button>
             {programme && (
               <>
                 <span className="muted small">

@@ -1,28 +1,51 @@
 # Release guide
 
+## Prerequisites
+
+- **GitHub CLI** installed and logged in (`gh auth status`). Log in with `gh auth login`: choose
+  HTTPS and let it set up Git credentials, so `git push` works too.
+- **Android signing key** configured in `android/local.properties` (not in git):
+
+  ```
+  vraimo.storeFile=<absolute path to vraimo.jks>
+  vraimo.storePassword=<password>
+  vraimo.keyAlias=vraimo
+  vraimo.keyPassword=<password>
+  ```
+
+  Every release must be signed with the same key, or installed apps won't accept the update. Keep a
+  backup of the `.jks` file and its password. Copy the `.jks` only as a binary file (scp, USB, zip,
+  password-manager attachment), never as pasted text, or it will be corrupted. Check the copy with
+  `sha256sum`.
+
 ## Server and web client
 
 ```
 npm version X.X.X --workspaces --include-workspace-root --no-git-tag-version
-npm run build 
+npm run build
 ```
 
 ## Android
 
-android/app/build.gradle.kts:17-18: raise versionCode by one and set versionName to X.X.X
+In `android/app/build.gradle.kts`, inside `defaultConfig`: raise `versionCode` by one and set
+`versionName` to `"X.X.X"`.
 
-Set `JAVA_HOME` to Android Studio's bundled JBR, then:
+Set `JAVA_HOME` to Android Studio's bundled JBR (for example `/snap/android-studio/current/jbr` on
+Linux), then:
 
 ```
 cd android
-./gradlew assembleRelease
+bash ./gradlew assembleRelease
 ```
 
-(On Windows, use `gradlew.bat assembleRelease`.)
+(`bash ./gradlew` works even when the script isn't executable. On Windows, use
+`gradlew.bat assembleRelease`.)
+
+The APK is written to `android/app/build/outputs/apk/release/app-release.apk`.
 
 ## Docs
 
-docs/index.html: Update the version badge ("Version X.X.X is out") on the GitHub Pages site
+`docs/index.html`: Update the version badge ("Version X.X.X is out") on the GitHub Pages site.
 
 ## Tag release
 
@@ -32,3 +55,6 @@ git tag vX.X.X
 git push origin master --tags
 gh release create vX.X.X android/app/build/outputs/apk/release/app-release.apk --generate-notes
 ```
+
+To put a note above the generated notes (for example, that users must reinstall), add
+`--notes "..."` to `gh release create`.
