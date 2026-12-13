@@ -12,6 +12,7 @@ import app.vraimo.data.LiveStatus
 import app.vraimo.data.VraimoApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 
 private const val LIVE_STATUS_POLL_MS = 5_000L
 private const val TOAST_MS = 2_500L
+private const val PARK_MS = 3_000L
 
 /** The live stream this device is playing (viewerId = sessionId from startLive). */
 data class MyLive(val viewerId: String, val channelId: Int)
@@ -46,6 +48,33 @@ class LiveStatusStore(val api: VraimoApi, private val scope: CoroutineScope) {
 
     fun refresh() {
         scope.launch { reload() }
+    }
+
+    /**
+     * A viewer whose screen stopped showing live TV (the guide's preview, the channel screen). It is removed a few
+     * seconds later unless the next live start takes it over as `replaces`, so moving between the preview and
+     * the channel screen keeps the stream running (spec: server rules, parked viewer).
+     */
+    private var parked: Pair<String, Job>? = null
+
+    fun park(viewerId: String) {
+        parked?.let { (id, job) ->
+            job.cancel()
+            if (id != viewerId) scope.launch { runCatching { api.stopLive(id) } }
+        }
+        parked = viewerId to scope.launch {
+            delay(PARK_MS)
+            parked = null
+            runCatching { api.stopLive(viewerId) }
+        }
+    }
+
+    /** Takes the parked viewer, if any, to pass as `replaces`. */
+    fun claimParked(): String? {
+        val (id, job) = parked ?: return null
+        job.cancel()
+        parked = null
+        return id
     }
 }
 

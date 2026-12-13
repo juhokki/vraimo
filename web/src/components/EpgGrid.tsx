@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { formatTime, progressPercent } from "../format";
 import type { Channel, EpgProgramme, ScheduleDefaults } from "../types";
 import { useChannelEpg } from "../useChannelEpg";
 import ChannelLogo from "./ChannelLogo";
+import GuidePreview, { type PreviewSelection } from "./GuidePreview";
 import { programmeDefaults } from "../programme";
 import ProgrammeDialog from "./ProgrammeDialog";
 import ScheduleForm from "./ScheduleForm";
@@ -27,9 +28,11 @@ interface Selected {
   programme: EpgProgramme;
 }
 
-// Scroll position per page (the `from` path), kept for the session so Back from a channel returns to the
-// same spot in the guide (spec CH-08).
-const savedScroll = new Map<string, { top: number; left: number; limit: number }>();
+// Scroll position and selection per page (the `from` path), kept for the session so Back from a channel
+// returns to the same spot in the guide with the same preview (spec CH-08, CH-21).
+const savedScroll = new Map<string, { top: number; left: number; limit: number; selection: PreviewSelection | null }>();
+const sameCell = (a: PreviewSelection | null, channel: Channel, programme: EpgProgramme | null) =>
+  !!a && a.channel.id === channel.id && (a.programme?.start ?? null) === (programme?.start ?? null);
 const listKey = (channels: Channel[]) => channels.map((c) => c.id).join(",");
 
 interface Props {
@@ -47,6 +50,10 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
   const [limit, setLimit] = useState(() => restore?.limit ?? PAGE_SIZE);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Selected | null>(null);
+  // The cell the preview plays (CH-17, CH-20).
+  const [selection, setSelection] = useState<PreviewSelection | null>(() => restore?.selection ?? null);
+  const [retryKey, setRetryKey] = useState(0);
+  const previewFailed = useRef(false);
   const [record, setRecord] = useState<{ channel: Channel; defaults: ScheduleDefaults } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -71,15 +78,25 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
     if (key === shownList.current) return;
     shownList.current = key;
     setLimit(PAGE_SIZE);
+    setSelection(null);
     scrollRef.current?.scrollTo({ top: 0, left: 0 });
   }, [channels]);
 
   const remember = () => {
     const el = scrollRef.current;
-    if (el) savedScroll.set(from, { top: el.scrollTop, left: el.scrollLeft, limit });
+    if (el) savedScroll.set(from, { top: el.scrollTop, left: el.scrollLeft, limit, selection });
   };
-  // More rows rendered: keep enough of them for the remembered position.
-  useEffect(remember, [limit, from]);
+  // More rows rendered, or another selection: keep them for returning here.
+  useEffect(remember, [limit, from, selection]);
+
+  const open = (c: Channel) => navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
+  // A programme on now or a "No programme" cell: the first choice selects it and starts the preview, the next
+  // opens the channel (so a double click opens it at once). After a failed preview, choosing it retries.
+  const choose = (c: Channel, p: EpgProgramme | null) => {
+    if (!sameCell(selection, c, p)) setSelection({ channel: c, programme: p });
+    else if (previewFailed.current) setRetryKey((k) => k + 1);
+    else open(c);
+  };
 
   const windowStart = floorToSlot(now);
   const windowEnd = useMemo(() => {
@@ -165,6 +182,12 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
 
   return (
     <>
+      <GuidePreview
+        selection={selection}
+        retryKey={retryKey}
+        onFailedChange={(failed) => (previewFailed.current = failed)}
+        now={now}
+      />
       <div className="epg-grid-wrap" ref={wrapRef} aria-busy={showLoading}>
         <div className="epg-grid" ref={setRefs} onScroll={remember}>
           <div className="epg-grid-inner" style={{ width: `calc(var(--epg-ch-w) + ${trackWidth}px)` }}>
@@ -184,13 +207,32 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
               const list = epg[c.id];
               return (
                 <div key={c.id} className="epg-row">
-                  <Link to={`/channels/${c.id}`} state={{ from, autoplay: true }} className="epg-cell" title={c.name}>
+                  <div className="epg-cell" title={c.name}>
                     <ChannelLogo src={c.logo} />
                     <span className="epg-cell-name truncate">{c.name}</span>
-                  </Link>
+                  </div>
                   <div className="epg-track" style={{ width: trackWidth }}>
                     {!list && <span className="epg-skeleton" />}
-                    {list?.length === 0 && <span className="epg-empty muted small">No guide data</span>}
+                    {list && !list.some((p) => p.start <= nowIso && p.end > nowIso) && (() => {
+                      // CH-13: nothing on now. From the last programme that ended (or the timeline's start) to the
+                      // next one (or the timeline's end).
+                      const ended = list.filter((p) => p.end <= nowIso).map((p) => new Date(p.end).getTime());
+                      const next = list.find((p) => p.start > nowIso);
+                      const start = Math.max(windowStart, ...ended);
+                      const end = Math.min(next ? new Date(next.start).getTime() : windowEnd, windowEnd);
+                      if (end <= start) return null;
+                      return (
+                        <button
+                          type="button"
+                          className={`epg-prog epg-noprog${sameCell(selection, c, null) ? " selected" : ""}`}
+                          style={{ left: toPx(start - windowStart), width: Math.max(toPx(end - start) - 2, 2) }}
+                          onClick={() => choose(c, null)}
+                        >
+                          <span className="epg-prog-title truncate">No programme</span>
+                          {list.length === 0 && <span className="epg-prog-time truncate">No guide data</span>}
+                        </button>
+                      );
+                    })()}
                     {list?.map((p) => {
                       const start = Math.max(new Date(p.start).getTime(), windowStart);
                       const end = Math.min(new Date(p.end).getTime(), windowEnd);
@@ -200,13 +242,10 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
                         <button
                           key={`${p.start}-${p.title}`}
                           type="button"
-                          className={`epg-prog${isNow ? " now" : ""}`}
+                          className={`epg-prog${isNow ? " now" : ""}${isNow && sameCell(selection, c, p) ? " selected" : ""}`}
                           style={{ left: toPx(start - windowStart), width: Math.max(toPx(end - start) - 2, 2) }}
-                          onClick={() =>
-                            isNow
-                              ? navigate(`/channels/${c.id}`, { state: { from, autoplay: true } })
-                              : setSelected({ channel: c, programme: p })
-                          }
+                          // CH-17/CH-18: on now selects (then opens); later programmes show the dialog.
+                          onClick={() => (isNow ? choose(c, p) : setSelected({ channel: c, programme: p }))}
                           title={p.title}
                         >
                           <span className="epg-prog-title truncate">{p.title}</span>

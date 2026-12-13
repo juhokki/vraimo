@@ -9,7 +9,10 @@ import type { Schedule } from "../types";
 import { useApi } from "../useApi";
 
 export default function Schedules() {
-  const { data, error, loading, reload } = useApi(() => api.schedules(), [], 10_000);
+  const { data: loaded, error, loading, reload } = useApi(() => api.schedules(), [], 10_000);
+  // Removed on the server: gone from the list at once, even if a reload that started earlier still has them.
+  const [gone, setGone] = useState<ReadonlySet<number>>(new Set());
+  const data = loaded && loaded.filter((item) => !gone.has(item.id));
   const [editing, setEditing] = useState<Schedule | null>(null);
   const [removing, setRemoving] = useState<Schedule | null>(null);
   const toast = useToast();
@@ -110,9 +113,10 @@ export default function Schedules() {
           onClose={() => setRemoving(null)}
           onConfirm={async () => {
             await api.deleteSchedule(removing.id);
+            setGone((g) => new Set(g).add(removing.id));
             toast(removing.status === "recording" ? "Recording stopped" : "Schedule deleted");
             setRemoving(null);
-            await reload();
+            void reload();
           }}
         >
           <div className="dialog-summary">

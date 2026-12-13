@@ -6,7 +6,7 @@ import PlayerShell, { PlayerAction } from "../components/PlayerShell";
 import RecordingDetailsDialog from "../components/RecordingDetailsDialog";
 import TrackPrefsDialog from "../components/TrackPrefsDialog";
 import { trackPick } from "../trackPick";
-import VideoPlayer, { canShowSubtitles } from "../components/VideoPlayer";
+import VideoPlayer, { canShowSubtitles, VideoLoading } from "../components/VideoPlayer";
 import { formatClock, formatDateTime } from "../format";
 import type { PlaybackSession } from "../types";
 import { useApi } from "../useApi";
@@ -178,11 +178,8 @@ export default function RecordingPlayer() {
             </button>
           </div>
         ) : (
-          <div className="player player-preview">
-            <div className="loading-state" role="status">
-              <span className="spinner" aria-hidden="true" />
-              <span>Preparing playback…</span>
-            </div>
+          <div className="player">
+            <VideoLoading />
           </div>
         )}
     </PlayerShell>

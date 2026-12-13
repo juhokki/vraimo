@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,8 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,19 +31,16 @@ import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.ConfirmDialog
 import app.vraimo.ui.components.DialogSummary
 import app.vraimo.ui.components.Muted
-import app.vraimo.ui.components.Pill
 import app.vraimo.ui.components.ProgressBar
 import app.vraimo.ui.components.RecDot
 import app.vraimo.ui.components.VButton
 import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.rememberNow
 import app.vraimo.ui.theme.VColors
-import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 
 /** .player.player-preview: the player area's radial backdrop, standing in for the video. */
 @Composable
@@ -111,22 +105,6 @@ fun RecordingInfoCard(rec: ActiveRecording, onWatch: () -> Unit, onStopped: () -
             DialogSummary(rec.title, small = "${formatTime(rec.startTime)} – ${formatTime(rec.endTime)}")
             Muted("The recording stops now. The part recorded so far is kept in Recordings.")
         }
-    }
-}
-
-/** Over the still picture while the player retries after a hiccup (spec CHD-13) or restarts after a pause (CHD-19). */
-@Composable
-fun ReconnectingPill(modifier: Modifier = Modifier, text: String = "Reconnecting…") {
-    Row(
-        modifier
-            .clip(VShapes.Pill)
-            .background(Color.Black.copy(alpha = 0.7f))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-        Text(text, color = Color.White, style = VType.Small)
     }
 }
 

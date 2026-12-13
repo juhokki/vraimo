@@ -1,8 +1,8 @@
 package app.vraimo.ui.screens
 
+import app.vraimo.ui.components.VideoLoading
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -41,8 +41,6 @@ import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.WarnText
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VType
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.graphics.Color
 import app.vraimo.data.Recording
 import app.vraimo.ui.components.ControlButton
 import app.vraimo.ui.components.TrackDialogMode
@@ -56,7 +54,6 @@ import app.vraimo.ui.components.DialogActions
 import app.vraimo.ui.components.ErrorText
 import app.vraimo.ui.components.PlayerScaffold
 import app.vraimo.ui.components.VDialog
-import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VIcons
 
 /** Port of RecordingPlayer.tsx: the full-screen player with seek controls (spec section 9). */
@@ -64,7 +61,6 @@ import app.vraimo.ui.theme.VIcons
 fun RecordingPlayerScreen(recordingId: Int, onBack: () -> Unit) {
     val vm = vraimoViewModel { container, api -> RecordingPlayerViewModel(recordingId, container, api) }
     val recording by vm.recording.state.collectAsStateWithLifecycle()
-    val reconnecting by vm.controller.reconnecting.collectAsStateWithLifecycle()
     val tv = LocalIsTv.current
     val r = recording.data
     var showDetails by remember { mutableStateOf(false) }
@@ -103,10 +99,7 @@ fun RecordingPlayerScreen(recordingId: Int, onBack: () -> Unit) {
     ) {
         val resumeAt = vm.resumeAt
         when {
-            playing -> {
-                PlayerSurface(vm.controller, Modifier.fillMaxSize())
-                if (reconnecting) ReconnectingPill(Modifier.align(Alignment.Center))
-            }
+            playing -> PlayerSurface(vm.controller, Modifier.fillMaxSize())
             resumeAt != null -> {
                 StageCard {
                     VCard {
@@ -136,14 +129,7 @@ fun RecordingPlayerScreen(recordingId: Int, onBack: () -> Unit) {
                 }
                 if (tv) AutoFocus(focus)
             }
-            else -> Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                CircularProgressIndicator(color = VColors.Primary)
-                Text("Preparing playback…", color = Color.White)
-            }
+            else -> VideoLoading(Modifier.align(Alignment.Center))
         }
     }
 

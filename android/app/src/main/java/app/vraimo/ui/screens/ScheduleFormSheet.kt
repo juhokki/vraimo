@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -214,7 +216,7 @@ fun ScheduleFormSheet(
 
 @Composable
 private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = VType.Label)
         content()
     }
@@ -282,15 +284,18 @@ private fun PhoneDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) 
  */
 @Composable
 private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // SF-01: both rows as wide as the wider one (the first − and last + line up), centred in the dialog.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Stepper(
             label = formatDate(value.toInstant()),
             onMinus = { onChange(value.minusDays(1)) },
             onPlus = { onChange(value.plusDays(1)) },
             width = 150.dp,
             what = "day",
+            stretch = true,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Stepper(
                 label = value.hour.toString().padStart(2, '0'),
                 onMinus = { onChange(value.minusHours(1)) },
@@ -308,15 +313,17 @@ private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> 
             )
         }
     }
+    }
 }
 
 @Composable
-private fun Stepper(label: String, onMinus: () -> Unit, onPlus: () -> Unit, width: Dp, what: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Stepper(label: String, onMinus: () -> Unit, onPlus: () -> Unit, width: Dp, what: String, stretch: Boolean = false) {
+    Row(if (stretch) Modifier.fillMaxWidth() else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         VButton(onClick = onMinus) {
             androidx.compose.material3.Icon(VIcons.Minus, "Previous $what")
         }
-        Text(label, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(width))
+        // A stepper stretched to its row's width gives the label the extra room.
+        Text(label, textAlign = TextAlign.Center, maxLines = 1, modifier = if (stretch) Modifier.weight(1f).widthIn(min = width) else Modifier.width(width))
         VButton(onClick = onPlus) {
             androidx.compose.material3.Icon(VIcons.Plus, "Next $what")
         }

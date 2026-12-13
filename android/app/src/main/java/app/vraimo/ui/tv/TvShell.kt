@@ -1,5 +1,6 @@
 package app.vraimo.ui.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,9 +28,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.tv.material3.LocalContentColor as TvLocalContentColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.tv.material3.DrawerValue
@@ -62,6 +73,59 @@ fun TvShell() {
     PollLiveStatus(liveStatusStore())
     // Keeps screen state when full-screen video moves the host out of the drawer.
     val host = remember { movableContentOf { VraimoNavHost(nav, Modifier.fillMaxSize()) } }
+    // APP-01: picking a page in the drawer moves focus into it, which closes the drawer. The page area holds focus
+    // (invisibly) at once, and once the old page has gone, focus moves to the new page's first item; a page with
+    // nothing to focus yet keeps the hold until something appears.
+    val pageFocus = remember { FocusRequester() }
+    val holdFocus = remember { FocusRequester() }
+    var itemFocused by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    var holdFocused by remember { mutableStateOf(false) }
+    var focusPage by remember { mutableStateOf<Pair<Tab, Int>?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // APP-01: focus entering the drawer goes to the current page's item, not the one nearest on screen.
+    val tabFocus = remember { Tab.entries.associateWith { FocusRequester() } }
+    var drawerFocused by remember { mutableStateOf(false) }
+    // APP-01: Back that nothing in the page uses opens the drawer rather than leaving the app; Back in the drawer
+    // leaves. Composed before the pages, so their own Back handling and the navigation's come first.
+    val openDrawer = { current?.let { runCatching { tabFocus.getValue(it).requestFocus() } }; Unit }
+    BackHandler(enabled = !chromeHidden.value && !drawerFocused, onBack = openDrawer)
+    // On the other main pages Back opens the drawer too, rather than going back to the page before (Channels has
+    // its own steps, so it uses the handler above, after those). The last Back callback added comes first, so
+    // this one is added again on every page change, after the navigation's own.
+    // Back in the drawer on another main page goes back to Channels: keep the drawer on the page now shown.
+    LaunchedEffect(current) {
+        if (drawerFocused) current?.let { runCatching { tabFocus.getValue(it).requestFocus() } }
+    }
+    val mainPage = entry?.destination?.let { d -> Tab.entries.any { d.hasRoute(it.route::class) } } == true
+    val otherMainPage = mainPage && current != Tab.Channels
+    LaunchedEffect(focusPage) {
+        val tab = focusPage?.first ?: return@LaunchedEffect
+        holding = true
+        withFrameNanos { }
+        runCatching { holdFocus.requestFocus() }
+        // Wait for the new page to be fully in (the old one is gone once the new entry is resumed).
+        var frames = 0
+        while (frames++ < 120) {
+            val e = nav.currentBackStackEntry
+            if (e?.destination.currentTab() == tab && e?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) break
+            withFrameNanos { }
+        }
+        // Then its first item, as soon as it has one, unless the page took focus itself or the user moved on.
+        repeat(180) {
+            if (itemFocused || !holdFocused) return@LaunchedEffect
+            runCatching { pageFocus.requestFocus() }
+            withFrameNanos { }
+            if (itemFocused) {
+                // A text field first (Settings): focus it without popping up the keyboard; OK opens it.
+                repeat(10) {
+                    keyboard?.hide()
+                    withFrameNanos { }
+                }
+                return@LaunchedEffect
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalChromeHidden provides chromeHidden,
@@ -80,7 +144,12 @@ fun TvShell() {
                                 .fillMaxHeight()
                                 .background(VColors.Surface)
                                 .padding(horizontal = 12.dp, vertical = 27.dp)
-                                .selectableGroup(),
+                                .selectableGroup()
+                                .focusProperties {
+                                    onEnter = { current?.let { tabFocus.getValue(it).requestFocus() } }
+                                }
+                                .focusGroup()
+                                .onFocusChanged { drawerFocused = it.hasFocus },
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             // Brand laid out as a drawer item (so the logo lines up with the tab icons) that cannot take focus.
@@ -112,9 +181,10 @@ fun TvShell() {
                                         // Channels always opens on its category list (spec CH-06).
                                         if (tab == Tab.Channels) channelsReset.intValue++
                                         nav.openTab(tab)
+                                        focusPage = tab to (focusPage?.second ?: 0) + 1
                                     },
                                     // Keep Up/Down inside the drawer at its first and last items.
-                                    modifier = Modifier.focusProperties {
+                                    modifier = Modifier.focusRequester(tabFocus.getValue(tab)).focusProperties {
                                         if (tab == Tab.entries.first()) up = FocusRequester.Cancel
                                         if (tab == Tab.entries.last()) down = FocusRequester.Cancel
                                     },
@@ -145,11 +215,32 @@ fun TvShell() {
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         ShellBanners(nav, entry)
-                        Box(Modifier.weight(1f)) { host() }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .focusRequester(holdFocus)
+                                .onFocusChanged { f ->
+                                    // Once it lets go, it is no longer a place focus can go.
+                                    if (holdFocused && !f.isFocused) holding = false
+                                    holdFocused = f.isFocused
+                                }
+                                .focusable(holding),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .focusRequester(pageFocus)
+                                    .onFocusChanged { itemFocused = it.hasFocus }
+                                    .focusGroup(),
+                            ) { host() }
+                        }
                     }
                 }
             }
             ToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp))
+            key(entry?.id) {
+                BackHandler(enabled = otherMainPage && !chromeHidden.value && !drawerFocused, onBack = openDrawer)
+            }
         }
     }
 }

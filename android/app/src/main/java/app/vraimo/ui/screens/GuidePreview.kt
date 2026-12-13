@@ -1,0 +1,131 @@
+package app.vraimo.ui.screens
+
+import app.vraimo.ui.components.VideoLoading
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import app.vraimo.data.formatTime
+import app.vraimo.data.progressFraction
+import app.vraimo.player.PlayerSurface
+import app.vraimo.ui.common.GuidePreviewModel
+import app.vraimo.ui.components.BtnStyle
+import app.vraimo.ui.components.ChannelLogo
+import app.vraimo.ui.components.ConfirmDialog
+import app.vraimo.ui.components.DialogSummary
+import app.vraimo.ui.components.Muted
+import app.vraimo.ui.components.ProgressBar
+import app.vraimo.ui.components.rememberNow
+import app.vraimo.ui.theme.LocalIsTv
+import app.vraimo.ui.theme.VColors
+import app.vraimo.ui.theme.VShapes
+import app.vraimo.ui.theme.VType
+
+/**
+ * The guide's preview area (spec CH-20): a small live player for the selected cell's channel on the left and the
+ * programme on the right. Always the same height, so the grid below never moves. The player stops and its viewer
+ * is parked while the guide is in the background or left, and starts again when it is back (CH-21).
+ */
+@Composable
+fun GuidePreview(model: GuidePreviewModel, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    val now = rememberNow(60_000)
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.resume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.pause() }
+
+    val selection = model.selection
+    Row(
+        modifier.fillMaxWidth().height(if (tv) 180.dp else 120.dp).padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .aspectRatio(16f / 9f)
+                .clip(VShapes.Radius)
+                .background(Color.Black)
+                .border(1.dp, VColors.Border, VShapes.Radius),
+            contentAlignment = Alignment.Center,
+        ) {
+            val message = model.message
+            // One loading indicator from starting until the picture shows (PC-08).
+            when {
+                model.session != null && message == null ->
+                    PlayerSurface(model.controller, Modifier.fillMaxSize(), loading = model.starting)
+                model.starting -> VideoLoading()
+                else -> {
+                    val text = message ?: if (selection == null) "Select a programme to preview it" else ""
+                    Muted(
+                        text,
+                        Modifier.padding(8.dp),
+                        style = VType.Small.merge(androidx.compose.ui.text.TextStyle(textAlign = TextAlign.Center)),
+                    )
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (selection != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChannelLogo(selection.channel.logo, size = 24.dp)
+                    Muted(selection.channel.name, style = VType.Small, maxLines = 1)
+                }
+                val p = selection.programme
+                Text(
+                    p?.title ?: "No programme",
+                    style = (if (tv) VType.SectionTitle else VType.Body).merge(VType.Strong),
+                    color = if (p == null) VColors.Muted else VColors.Text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (p != null) {
+                    Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small, maxLines = 1)
+                    if (p.isOn(now)) ProgressBar(progressFraction(p.start, p.end, now), Modifier.widthIn(max = 240.dp))
+                    if (p.description.isNotBlank()) {
+                        Text(p.description, style = VType.Small, color = VColors.Muted, maxLines = if (tv) 3 else 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+
+    model.busy?.let { info ->
+        val name = selection?.channel?.name.orEmpty()
+        ConfirmDialog(
+            title = "Take over live TV?",
+            confirmLabel = "Take over",
+            confirmStyle = BtnStyle.Primary,
+            onDismiss = { model.busy = null },
+            onConfirm = {
+                model.busy = null
+                model.start(takeover = true)
+            },
+        ) {
+            DialogSummary(info.channelName, small = "Being watched on ${plural(info.viewers, "other device")}")
+            Muted(
+                "Only one channel can be streamed at a time. Watching $name stops ${info.channelName} for " +
+                    if (info.viewers == 1) "the other viewer." else "the other viewers.",
+            )
+        }
+    }
+}

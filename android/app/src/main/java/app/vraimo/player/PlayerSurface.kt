@@ -9,6 +9,10 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import app.vraimo.ui.components.VideoLoading
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -22,10 +26,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import app.vraimo.ui.components.PlayerScaffold
 
-/** The video picture only; the controls are drawn in Compose (PlayerScaffold). */
+/**
+ * The video picture only; the controls are drawn in Compose (PlayerScaffold). The loading indicator (spec PC-08)
+ * shows while the player buffers or reconnects, or while [loading] (e.g. restarting live TV).
+ */
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier) {
+fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier, loading: Boolean = false) {
+    val buffering by controller.buffering.collectAsStateWithLifecycle()
+    val reconnecting by controller.reconnecting.collectAsStateWithLifecycle()
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -34,7 +43,7 @@ fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier)
                     keepScreenOn = true
                     useController = false
                     isFocusable = false
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     // After a failure the last frame stays behind the notice (spec CHD-13).
                     setKeepContentOnPlayerReset(true)
                     player = controller.player
@@ -43,6 +52,7 @@ fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier)
             update = { view -> if (view.player !== controller.player) view.player = controller.player },
             onRelease = { it.player = null },
         )
+        if (loading || buffering || reconnecting) VideoLoading(Modifier.align(Alignment.Center))
     }
 }
 

@@ -8,9 +8,9 @@ import RecordingInfo from "../components/RecordingInfo";
 import ErrorDialog from "../components/ErrorDialog";
 import ScheduleForm from "../components/ScheduleForm";
 import TrackPrefsDialog, { type TrackChoice } from "../components/TrackPrefsDialog";
-import VideoPlayer, { canShowSubtitles } from "../components/VideoPlayer";
+import VideoPlayer, { canShowSubtitles, VideoLoading } from "../components/VideoPlayer";
 import { formatTime } from "../format";
-import { getMyLive, setMyLive } from "../liveSession";
+import { claimParked, getMyLive, parkViewer, setLeaveOnPageHide, setMyLive } from "../liveSession";
 import { useLiveStatus, useOtherViewers } from "../liveStatus";
 import { programmeDefaults } from "../programme";
 import { useToast } from "../toast";
@@ -65,18 +65,20 @@ export default function ChannelDetail() {
   const promptedFor = useRef<number | null>(null);
 
   function endLive() {
+    if (liveRef.current) setLeaveOnPageHide(liveRef.current.sessionId, false);
     setLive(null);
     setMyLive(null);
   }
 
-  // Leaving the page or switching channel: only this viewer leaves; others keep watching.
+  // Leaving the page or switching channel: only this viewer leaves; others keep watching. It is parked, so the
+  // guide's preview (or this page's next channel) takes the stream over instead of restarting it (CHD-07).
   useEffect(
     () => () => {
       const session = liveRef.current;
       if (!session) return;
       previousViewer.current = session.sessionId;
       endLive();
-      void api.stopLive(session.sessionId).catch(() => {});
+      parkViewer(session.sessionId);
     },
     [channelId],
   );
@@ -86,13 +88,18 @@ export default function ChannelDetail() {
     setLiveError(null);
     try {
       // Replace this page's own viewer (re-start, channel switch) instead of adding a second one.
-      const replaces = liveRef.current?.sessionId ?? previousViewer.current ?? undefined;
+      // A parked viewer (the guide's preview, or this page before a channel switch) is taken over too.
+      const parked = claimParked();
+      const replaces = liveRef.current?.sessionId ?? previousViewer.current ?? parked;
+      if (parked && parked !== replaces) parkViewer(parked);
       const session = await api.startLive(channelId, { takeover, replaces });
       previousViewer.current = null;
       setStoppedByRecording(false);
       setFailed(null);
       setPaused(null);
       setLive(session);
+      // Closing or reloading the page removes this viewer too (no cleanup runs then).
+      setLeaveOnPageHide(session.sessionId, true);
       setMyLive({ viewerId: session.sessionId, channelId });
       // The server learns the channel's audio and subtitle tracks when the stream starts.
       void audio.reload();
@@ -290,13 +297,10 @@ export default function ChannelDetail() {
                       </div>
                     )}
                   </div>
-                ) : !live && paused && startingLive ? (
-                  <div className="card player-notice" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    <p>Starting live stream…</p>
-                  </div>
                 ) : undefined
               }
+              // Restarting after a pause (CHD-19): the loading indicator over the paused picture (PC-08).
+              loading={!live && !!paused && startingLive}
               onFatal={(_status, message) => {
                 // Someone (maybe another device) picked other audio: the server restarted
                 // the shared stream, so just re-join it instead of showing an error.
@@ -346,6 +350,11 @@ export default function ChannelDetail() {
           </div>
         ) : recordingHere && s?.recording ? (
           <RecordingInfo recording={s.recording} onStopped={() => void status.reload()} />
+        ) : (startingLive || (navState?.autoplay && !status.status)) && !recordingElsewhere ? (
+          // Starting: the same loading indicator as the video loading after it (PC-08).
+          <div className="player">
+            <VideoLoading />
+          </div>
         ) : (
           <div className="player player-preview">
             <ChannelLogo src={channel.data?.logo ?? null} className="preview-logo" />
@@ -356,19 +365,13 @@ export default function ChannelDetail() {
               disabled={startingLive || !!recordingElsewhere}
               aria-label={`Watch ${name} live`}
             >
-              {startingLive ? (
-                <span className="spinner" aria-hidden="true" />
-              ) : (
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M8 5.5v13l11-6.5z" />
-                </svg>
-              )}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 5.5v13l11-6.5z" />
+              </svg>
             </button>
             <div className="preview-caption">
               {recordingElsewhere ? (
                 <span>Live TV is unavailable while a recording is in progress</span>
-              ) : startingLive ? (
-                <span>Starting live stream…</span>
               ) : (
                 <>
                   <span className="live-badge">Live</span>

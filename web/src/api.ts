@@ -101,5 +101,7 @@ export const api = {
   liveStatus: () => request<LiveStatus>("/api/live/status"),
   startLive: (channelId: number, options: { takeover?: boolean; replaces?: string } = {}) =>
     request<StreamSession>(`/api/live/${channelId}`, { method: "POST", body: JSON.stringify(options) }),
-  stopLive: (sessionId: string) => request<void>(`/api/live/${sessionId}`, { method: "DELETE" }),
+  /** `keepalive` lets the request finish while the page unloads. */
+  stopLive: (sessionId: string, keepalive = false) =>
+    request<void>(`/api/live/${sessionId}`, { method: "DELETE", keepalive }),
 };

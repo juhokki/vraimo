@@ -99,9 +99,14 @@ export default function Channels() {
   const firstCategory = favorites.loading ? "" : (favoriteList[0]?.id ?? categories.data?.[0]?.id ?? "");
   // Phones: no category in the URL = category list; desktop always shows a category.
   const categoryId = params.get("category") || (isDesktop ? firstCategory : "");
+  // Phones: the guide stays beside the category list, showing the category that was open (CH-06).
+  const [lastCategory, setLastCategory] = useState("");
+  if (categoryId && categoryId !== lastCategory) setLastCategory(categoryId);
+  const shownCategory = categoryId || lastCategory;
+  const browsing = !isDesktop && !categoryId;
   const channels = useApi(
-    () => (categoryId ? api.channels({ categoryId }) : Promise.resolve(null)),
-    [categoryId],
+    () => (shownCategory ? api.channels({ categoryId: shownCategory }) : Promise.resolve(null)),
+    [shownCategory],
   );
 
   // The section the category was picked from is kept in the URL (and so in the channel page's back link),
@@ -175,8 +180,8 @@ export default function Channels() {
     }
   }
 
-  const activeName = categories.data?.find((c) => c.id === categoryId)?.name;
-  const isFavorite = favIds.has(categoryId);
+  const activeName = categories.data?.find((c) => c.id === shownCategory)?.name;
+  const isFavorite = favIds.has(shownCategory);
 
   // The star marks favorites inside "All categories"; it would be redundant in the Favorites section.
   const renderItem = (c: Category, from: SectionKey) => (
@@ -204,7 +209,7 @@ export default function Channels() {
 
   return (
     <section className={`epg-page${categoryId ? " is-open" : ""}`}>
-      <aside className="category-panel">
+      <aside className="category-panel" inert={!isDesktop && !browsing}>
         <div className="category-head">
           <h1 className="page-title">Categories</h1>
         </div>
@@ -246,7 +251,16 @@ export default function Channels() {
         )}
       </aside>
 
-      <div className="epg-panel">
+      {/* Phones: the guide beside the list is dimmed; tapping it slides the list away again. */}
+      {browsing && shownCategory && (
+        <button
+          type="button"
+          className="epg-scrim"
+          aria-label="Back to the guide"
+          onClick={() => selectCategory(shownCategory, section)}
+        />
+      )}
+      <div className="epg-panel" inert={browsing}>
         <div className="epg-panel-head">
           <button type="button" className="back-link epg-back" onClick={backToList} aria-label="Back to categories">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -258,7 +272,7 @@ export default function Channels() {
             <button
               type="button"
               className={`btn btn-ghost star-btn${isFavorite ? " on" : ""}`}
-              onClick={() => void toggleFavorite(categoryId)}
+              onClick={() => void toggleFavorite(shownCategory)}
               aria-pressed={isFavorite}
               aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
               title={isFavorite ? "Remove from favorites" : "Add to favorites"}
@@ -271,17 +285,17 @@ export default function Channels() {
         </div>
         {favError && <p className="error epg-notice">{favError}</p>}
         {channels.error && <p className="error">{channels.error}</p>}
-        {channels.loading && !channels.data && categoryId && (
+        {channels.loading && !channels.data && shownCategory && (
           <div className="loading-state" role="status">
             <span className="spinner" aria-hidden="true" />
             <span>Loading channels…</span>
           </div>
         )}
         {channels.data && channels.data.length === 0 && <p className="muted center">No channels in this category</p>}
-        {categoryId && channels.data && channels.data.length > 0 && (
+        {shownCategory && channels.data && channels.data.length > 0 && (
           <EpgGrid
             channels={channels.data}
-            from={`/channels${location.search}`}
+            from={`/channels?category=${encodeURIComponent(shownCategory)}${section === "all" ? "&section=all" : ""}`}
             loading={channels.loading}
           />
         )}

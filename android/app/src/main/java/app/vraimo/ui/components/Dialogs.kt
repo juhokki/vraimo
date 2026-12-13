@@ -95,13 +95,16 @@ fun ConfirmDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // APP-08: on TV the confirming button has focus, so OK carries out the action; elsewhere Cancel does.
+    val tv = LocalIsTv.current
     val cancelFocus = remember { FocusRequester() }
+    val confirmFocus = remember { FocusRequester() }
     VDialog(onDismiss = onDismiss, dismissable = !busy) {
         Text(title, style = VType.DialogTitle)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { body() }
         error?.let { ErrorText(it) }
         DialogActions {
-            VButton("Cancel", onDismiss, enabled = !busy, focusRequester = cancelFocus)
+            VButton("Cancel", onDismiss, enabled = !busy, focusRequester = if (tv) null else cancelFocus)
             VButton(
                 if (busy) "Working…" else confirmLabel,
                 onClick = {
@@ -118,10 +121,11 @@ fun ConfirmDialog(
                 },
                 style = confirmStyle,
                 enabled = !busy,
+                focusRequester = if (tv) confirmFocus else null,
             )
         }
     }
-    AutoFocus(cancelFocus)
+    AutoFocus(if (tv) confirmFocus else cancelFocus)
 }
 
 /** .dialog-summary */

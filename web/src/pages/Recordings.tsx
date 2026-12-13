@@ -18,7 +18,10 @@ function duration(r: Recording): string {
 const playable = (r: Recording) => r.status !== "failed" && r.sizeBytes > 0;
 
 export default function Recordings() {
-  const { data, error, loading, reload } = useApi(() => api.recordings(), [], 10_000);
+  const { data: loaded, error, loading, reload } = useApi(() => api.recordings(), [], 10_000);
+  // Removed on the server: gone from the list at once, even if a reload that started earlier still has them.
+  const [gone, setGone] = useState<ReadonlySet<number>>(new Set());
+  const data = loaded && loaded.filter((item) => !gone.has(item.id));
   const [deleting, setDeleting] = useState<Recording | null>(null);
   const [showStorage, setShowStorage] = useState(false);
   const toast = useToast();
@@ -136,9 +139,10 @@ export default function Recordings() {
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await api.deleteRecording(deleting.id);
+            setGone((g) => new Set(g).add(deleting.id));
             toast("Recording deleted");
             setDeleting(null);
-            await reload();
+            void reload();
           }}
         >
           <div className="dialog-summary">

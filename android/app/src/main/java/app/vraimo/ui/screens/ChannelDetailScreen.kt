@@ -1,5 +1,6 @@
 package app.vraimo.ui.screens
 
+import app.vraimo.ui.components.VideoLoading
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -184,11 +184,8 @@ fun ChannelDetailScreen(
         when {
             leaving -> Unit
             playing || paused || failure != null -> {
-                PlayerSurface(vm.controller, Modifier.fillMaxSize())
-                if (playing && reconnecting) ReconnectingPill(Modifier.align(Alignment.Center))
-                if (paused && (vm.resuming || vm.startingLive)) {
-                    ReconnectingPill(Modifier.align(Alignment.Center), text = "Starting live stream…")
-                }
+                // The loading indicator (PC-08) also covers restarting after a pause (CHD-19).
+                PlayerSurface(vm.controller, Modifier.fillMaxSize(), loading = paused && (vm.resuming || vm.startingLive))
                 if (failure != null) {
                     StreamFailureNotice(
                         message = failure,
@@ -197,14 +194,7 @@ fun ChannelDetailScreen(
                     )
                 }
             }
-            vm.startingLive || awaitingAutoplay -> Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                CircularProgressIndicator(color = VColors.Primary)
-                Text("Starting live stream…", color = Color.White)
-            }
+            vm.startingLive || awaitingAutoplay -> VideoLoading(Modifier.align(Alignment.Center))
             vm.stoppedByRecording && recordingElsewhere && rec != null -> StageCard {
                 RecordingStartedNotice(rec, onWatch = { onWatchRecording(rec.recordingId) })
             }

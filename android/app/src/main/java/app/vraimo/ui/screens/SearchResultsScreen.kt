@@ -32,6 +32,8 @@ import app.vraimo.data.programmeDefaults
 import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.common.ChannelIndex
 import app.vraimo.ui.common.EpgLoader
+import app.vraimo.ui.common.GuidePreviewModel
+import app.vraimo.AppContainer
 import app.vraimo.ui.common.Resource
 import app.vraimo.ui.common.liveStatusStore
 import app.vraimo.ui.common.vraimoViewModel
@@ -49,15 +51,26 @@ import app.vraimo.ui.theme.VIcons
 
 private const val MAX_RESULTS = 50
 
-class SearchResultsViewModel(api: VraimoApi, query: String) : ViewModel() {
+class SearchResultsViewModel(container: AppContainer, api: VraimoApi, query: String) : ViewModel() {
     val channels = Resource(viewModelScope) { ChannelIndex.match(ChannelIndex.load(api), query, MAX_RESULTS) }
     val epg = EpgLoader(viewModelScope, api)
+    /** The guide's selection and preview (SRCH-07, CH-20). */
+    val preview = GuidePreviewModel(container, api, viewModelScope)
+
+    override fun onCleared() {
+        preview.release()
+    }
 }
 
 /** Port of SearchResults.tsx: every channel matching a search, with their guide (spec SRCH-07). */
 @Composable
 fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) -> Unit) {
-    val vm = vraimoViewModel(key = "search:$query") { _, api -> SearchResultsViewModel(api, query) }
+    val vm = vraimoViewModel(key = "search:$query") { container, api -> SearchResultsViewModel(container, api, query) }
+    // The preview stops (and parks its viewer) first, so the channel screen takes its stream over (CH-21).
+    val openChannel = { id: Int ->
+        vm.preview.pause()
+        onOpenChannel(id)
+    }
     val channels by vm.channels.state.collectAsStateWithLifecycle()
     val epg by vm.epg.data.collectAsStateWithLifecycle()
     val epgLoading by vm.epg.loading.collectAsStateWithLifecycle()
@@ -72,7 +85,8 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
     // TV: start on the first result, once.
     val firstRow = remember { FocusRequester() }
     var focusedFirst by rememberSaveable { mutableStateOf(false) }
-    val hasRows = channels.data?.isNotEmpty() == true
+    // The first row's cell on now exists once its guide data is in (channel names can't take focus).
+    val hasRows = channels.data?.firstOrNull()?.let { epg[it.id] != null } == true
     LaunchedEffect(tv, hasRows) {
         if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
     }
@@ -96,6 +110,7 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
             IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost, tint = VColors.Primary)
             PageTitle(if (query.isBlank()) "Search results" else "Results for “$query”", Modifier.weight(1f))
         }
+        GuidePreview(vm.preview)
         val list = channels.data
         when {
             channels.error != null && list == null -> ErrorText(channels.error.orEmpty())
@@ -107,9 +122,12 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
                 epgLoading = epgLoading,
                 channelsLoading = false,
                 onLoadGuide = vm.epg::load,
-                onOpenChannel = onOpenChannel,
+                isSelected = vm.preview::isSelected,
+                onChoose = { c, p -> if (vm.preview.choose(c, p)) openChannel(c.id) },
+                onOpen = { c -> openChannel(c.id) },
                 onSelectProgramme = { c, p -> selected = c to p },
                 firstRowFocus = firstRow,
+                onLeftEdge = if (tv) onBack else null,
                 modifier = Modifier.weight(1f),
             )
         }

@@ -17,6 +17,8 @@ interface Props {
   onEnded?: () => void;
   /** Stop loading and pause, keeping the last frame on screen (e.g. behind a notice). */
   frozen?: boolean;
+  /** Show the loading indicator anyway, e.g. while the caller restarts the stream. */
+  loading?: boolean;
   /** Shown over the video, e.g. the caller's notice after a failure. */
   overlay?: ReactNode;
   /** Receives the <video> element (null when it goes), so custom controls can drive it. */
@@ -25,6 +27,15 @@ interface Props {
   audio?: TrackPick | null;
   /** DVB subtitles to draw over the video (spec CHD-15, PLY-09); null = none. Switches without reloading. */
   subtitles?: TrackPick | null;
+}
+
+/** Video on its way (spec PC-08): the one loading indicator of every player, centred over it, without text. */
+export function VideoLoading() {
+  return (
+    <div className="video-loading" role="status" aria-label="Loading">
+      <span className="spinner spinner-video" aria-hidden="true" />
+    </div>
+  );
 }
 
 /**
@@ -95,6 +106,7 @@ export default function VideoPlayer({
   onTimeUpdate,
   onEnded,
   frozen,
+  loading,
   overlay,
   onVideo,
   audio,
@@ -119,6 +131,8 @@ export default function VideoPlayer({
   const frozenRef = useRef(frozen);
   frozenRef.current = frozen;
   const [reconnecting, setReconnecting] = useState(false);
+  // Playing is wanted but the video waits for media: the first picture, or more after a stall (PC-08).
+  const [waiting, setWaiting] = useState(true);
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -152,8 +166,14 @@ export default function VideoPlayer({
     const onPlaying = () => {
       attempt = 0;
       setReconnecting(false);
+      setWaiting(false);
     };
+    const onWaiting = () => setWaiting(true);
+    const onPause = () => setWaiting(false);
+    setWaiting(true);
     video.addEventListener("playing", onPlaying);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("pause", onPause);
 
     // Without a user gesture (e.g. after a page reload) browsers only allow muted autoplay.
     const autoplay = () =>
@@ -176,6 +196,8 @@ export default function VideoPlayer({
       setReconnecting(false);
       video.removeEventListener("playing", enforceStart);
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("pause", onPause);
     };
 
     // Prefer hls.js: native HLS (now also in Chrome/Edge) treats growing playlists as live and starts at the end.
@@ -270,12 +292,7 @@ export default function VideoPlayer({
         onEnded={onEnded}
       />
       <canvas ref={canvasRef} className="player-subtitles" aria-hidden="true" />
-      {reconnecting && !frozen && (
-        <div className="player-reconnecting" role="status">
-          <span className="spinner" aria-hidden="true" />
-          <span>Reconnecting…</span>
-        </div>
-      )}
+      {(loading || ((waiting || reconnecting) && !frozen)) && <VideoLoading />}
       {overlay && <div className="player-overlay">{overlay}</div>}
     </div>
   );

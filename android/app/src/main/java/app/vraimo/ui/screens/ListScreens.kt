@@ -86,7 +86,9 @@ private fun Actions(content: @Composable () -> Unit) {
 @Composable
 fun SchedulesScreen() {
     val vm = vraimoViewModel { _, api -> SchedulesViewModel(api) }
-    val state by vm.schedules.state.collectAsStateWithLifecycle()
+    val loaded by vm.schedules.state.collectAsStateWithLifecycle()
+    // Without the ones just removed (SCH-04), so the empty message shows at once too.
+    val state = loaded.copy(data = loaded.data?.filter { it.id !in vm.gone })
     var editing by remember { mutableStateOf<Schedule?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
     val toast = rememberToast()
@@ -134,9 +136,10 @@ fun SchedulesScreen() {
             onDismiss = { removing = null },
             onConfirm = {
                 vm.api.deleteSchedule(s.id)
+                vm.gone += s.id
                 toast(if (stopping) "Recording stopped" else "Schedule deleted")
                 removing = null
-                vm.schedules.reload()
+                vm.schedules.refresh()
             },
         ) {
             DialogSummary(s.title, s.channelName, small = "${formatDateTime(s.startTime)} – ${formatTime(s.endTime)}")
@@ -155,7 +158,9 @@ fun SchedulesScreen() {
 @Composable
 fun RecordingsScreen(onPlay: (Int) -> Unit) {
     val vm = vraimoViewModel { _, api -> RecordingsViewModel(api) }
-    val state by vm.recordings.state.collectAsStateWithLifecycle()
+    val loaded by vm.recordings.state.collectAsStateWithLifecycle()
+    // Without the ones just removed (SCH-04), so the empty message shows at once too.
+    val state = loaded.copy(data = loaded.data?.filter { it.id !in vm.gone })
     var deleting by remember { mutableStateOf<Recording?>(null) }
     var showStorage by remember { mutableStateOf(false) }
     val toast = rememberToast()
@@ -201,9 +206,10 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
             onDismiss = { deleting = null },
             onConfirm = {
                 vm.api.deleteRecording(r.id)
+                vm.gone += r.id
                 toast("Recording deleted")
                 deleting = null
-                vm.recordings.reload()
+                vm.recordings.refresh()
             },
         ) {
             DialogSummary(r.title, r.channelName, small = "${formatDateTime(r.startedAt)} · ${formatBytes(r.sizeBytes)}")

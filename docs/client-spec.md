@@ -36,6 +36,16 @@ client disagree, raise it and fix one of them.
 
 - [ ] **APP-01 Navigation.** Three main sections: Channels, Schedules and Recordings. The app opens on
   Channels, and unknown addresses or deep links go to Channels.
+  On TV the navigation is a side drawer. Picking a page there closes the drawer and moves focus into the
+  page, to its first item (on Channels, the category list as CH-06 and CH-08 describe); a page with
+  nothing to focus yet takes focus once its first item appears. Moving focus into the drawer always puts
+  it on the current page's item. Back on TV on a main page (Channels, Schedules, Recordings, Search,
+  Settings), once the page has no step of its own to go back to (such as an open category, CH-06), moves
+  focus into the drawer on that page's item, which opens it; it doesn't return to the page shown before.
+  Back with focus in the drawer goes to Channels (focus stays in the drawer, on Channels), and on
+  Channels leaves the app. On TV the app opens on Channels with the category list showing, its first
+  category selected and focused (the first favorite, or the first category if there are no favorites),
+  and that category's guide beside the list as when returning to it (CH-06).
 - [ ] **APP-02 Client id.** On first run, generate a random UUID v4 and store it permanently on the
   device. Send it as the `X-Client-Id` header on every API request. If storage is unavailable, keep one id
   for the lifetime of the app session. The server uses it to tell "this device" from "another device".
@@ -57,7 +67,8 @@ client disagree, raise it and fix one of them.
   open and show the server's `error` message in it, so the user can retry or cancel.
 - [ ] **APP-08 Confirmations.** Ask before deleting a schedule, stopping a recording, deleting a recording,
   taking over live TV from another device, and starting a recording now while someone is watching live TV.
-  Each confirmation names the item it affects and explains the consequence.
+  Each confirmation names the item it affects and explains the consequence. On TV the confirming button
+  has focus when it opens, so OK carries out the action; elsewhere Cancel has focus.
 
 ## 2. Channel search
 
@@ -90,10 +101,11 @@ so Back leaves it.
   the search field ("Show all results") opens it. The button is always shown, also with an empty query or
   no matches. Opening it closes search and clears the query. The page has a back button and the heading
   "Results for "‹query›"" ("Search results" for an empty query), and shows every matching channel (at
-  most 50) in the same programme guide as a category ([CH-11](#3-channels-page)–[CH-18](#3-channels-page), including
-  loading the whole list's guide data at once). Back returns to the page search was used on. Show
-  "Loading channels…", "No channels found" and the error message as in SRCH-06. On TV, focus starts on the
-  first channel, and Left past the guide's left edge goes back, as in [CH-06](#3-channels-page).
+  most 50) in the same programme guide as a category ([CH-11](#3-channels-page)–[CH-21](#3-channels-page), including
+  loading the whole list's guide data at once, the preview and the choosing rules). Back returns to the page
+  search was used on. Show "Loading channels…", "No channels found" and the error message as in SRCH-06. On
+  TV, focus starts on the first channel's cell at the current time, and Left past the guide's left edge goes
+  back, as in [CH-06](#3-channels-page).
 
 ## 3. Channels page
 
@@ -114,25 +126,35 @@ Categories and a programme guide for the channels in the selected category.
   server and shared by all devices.
 - [ ] **CH-05 Selecting a category.** Selecting a category shows its channels
   (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
-- [ ] **CH-06 Small screens and TV.** The category list and the guide are separate views. Opening a
+- [ ] **CH-06 Small screens and TV.** The category list and the guide are separate steps. Opening a
   category is a navigation step, so the system Back button and the back button in the guide header both
-  return to the list. On TV, Right on a category opens it like OK, opening a category moves focus to the first channel, pressing Left past the
-  guide's left edge (the channel column or the header's back button) also returns to the list, and
-  returning puts focus back on the category that was open. Picking Channels in the TV navigation always
-  shows the category list, even when a guide was open (also when Channels is already the current page).
+  return to the list. On TV, Right on a category opens it like OK, opening a category moves focus to the
+  first channel's cell at the current time (until that cell exists, focus stays in the guide with nothing
+  shown as focused; it never goes to the navigation), pressing Left past the guide's left edge (its first cells or the
+  header's back button) also returns to the list, and returning puts focus back on the category that was
+  open. Picking Channels in the TV navigation always shows the category list, even when a guide was open
+  (also when Channels is already the current page).
+  - The guide is never hidden completely. Returning to the list slides the list in from the left (about
+    a quarter of a second) and moves the guide right by the list's width, so the guide's left part stays
+    visible next to the list. The visible part is dimmed and can't be used or focused; tapping it slides
+    the list out and shows the guide again. The guide keeps showing the category that was open, and the
+    preview ([CH-20](#3-channels-page)) keeps playing. Before any category has been opened, the area
+    beside the list is empty (except at TV app start, APP-01).
+  - Choosing a category slides the list out to the left and the guide back into place.
 - [ ] **CH-07 Large screens** (not TV). The list and the guide are side by side. With no category chosen, open the
   first favorite, or the first category if there are no favorites.
 - [ ] **CH-08 Returning to the page.** Coming back (Back) from a channel opened from the guide restores the
-  selected category, and the guide's scroll position (vertical and horizontal) where it was left. On TV,
-  focus returns to the guide cell that had it (the channel or the programme); if that programme has left the
-  guide meanwhile, to its channel. The same applies to the search results page. On large screens it also scrolls the category list to that category
+  selected category, and the guide's scroll position (vertical and horizontal) where it was left, and the
+  selection and preview ([CH-21](#3-channels-page)). On TV, focus returns to the guide cell that had it; if
+  that programme has left the guide meanwhile, to its row's cell at the current time. The same applies to the search results page. On large screens it also scrolls the category list to that category
   in the section it was picked from: Favorites or All categories.
 - [ ] **CH-10 States.** Show "Loading categories…", "Loading channels…", the error message on failure, and
   "No channels in this category" when a category is empty.
 
 ### Programme guide
 
-- [ ] **CH-11 Grid.** One row per channel, with the logo and name in a fixed first column. A horizontal
+- [ ] **CH-11 Grid.** One row per channel, with the logo and name in a fixed first column. The first
+  column only labels the row: it can't be chosen or focused. A horizontal
   timeline starts at the current half hour and has 30-minute time labels. The first label of each day also
   shows the day ("Tue 3 Dec"). The timeline covers at least 6 hours, extends to the end of the latest guide
   data, and is at most 48 hours long.
@@ -148,14 +170,43 @@ Categories and a programme guide for the channels in the selected category.
 - [ ] **CH-15 Long lists.** Render channels in pages of about 100 and add more as the user scrolls.
 - [ ] **CH-16 Category change.** Changing category scrolls the guide back to the top and to the current
   time.
-- [ ] **CH-17 Opening a channel.** Choosing a channel name, or the programme on now, opens the
-  [channel page](#4-channel-page) and starts live playback.
-- [ ] **CH-18 Later programmes.** Choosing a programme that hasn't started opens the
-  [programme dialog](#6-programme-dialog). The channel itself is opened from its name in the first column.
-- [ ] **CH-19 Up and down on TV.** From a programme, Up/Down moves to the next channel's programme at the
-  same time: from a programme on now, to the programme on now; otherwise to the programme overlapping it
-  that starts closest to it. If there is none (a gap, nothing on now, or no guide data), focus goes to that
-  channel's name and the timeline stays where it was. From a channel name, Up/Down moves between names.
+- [ ] **CH-13 No programme.** A channel with nothing on now (a gap, or no guide data) gets a "No
+  programme" cell at the current time instead: from the start of the timeline to its next programme, or
+  across the whole timeline when it has none ("No programme · No guide data" when the channel has no guide
+  data). It is chosen like a programme on now.
+- [ ] **CH-17 Selecting and opening a channel.** Choosing a programme on now, or a "No programme" cell,
+  that isn't selected selects it: it is marked in the grid and the preview plays it
+  ([CH-20](#3-channels-page)). Only one cell is selected. Choosing the selected cell opens the
+  [channel page](#4-channel-page) and starts live playback. A long press (Android: touch, or holding OK on
+  TV) or a double click (web) opens the channel page at once, selected or not.
+- [ ] **CH-18 Later programmes.** Choosing a programme that hasn't started (or one that has ended) always
+  opens the [programme dialog](#6-programme-dialog), with its Record button. It doesn't change the
+  selection.
+- [ ] **CH-19 Up and down on TV.** From a cell, Up/Down moves to the next channel's cell at the same time:
+  from a cell on now (a programme on now or "No programme"), to that row's cell on now; otherwise to the
+  cell overlapping it that starts closest to it, or when none overlaps, the row's cell nearest in time.
+  Every row has a cell at the current time, so focus never goes to the channel names.
+- [ ] **CH-20 Preview.** Above the grid (on large screens and TV under the category name) is a preview
+  area. It has the same height whatever is shown, so the grid never moves:
+  - On the left, a small 16:9 live player. On the right, the selection's channel logo and name, the
+    programme title, its time range, a progress bar and its description, cut to a few lines ("No programme"
+    and the channel for a "No programme" cell).
+  - With nothing selected, the player area is dark and shows "Select a programme to preview it".
+  - Selecting starts live TV for that channel as the channel page does ([CHD-04](#4-channel-page),
+    including `format: "ts"` on Android), with sound and the channel's saved audio and subtitles
+    ([CHD-15](#4-channel-page)). Selecting another channel replaces this client's viewer. The preview has no
+    controls; while starting and until the picture shows, it shows the loading indicator ([PC-08](#10-player-controls)).
+  - Failures show in the preview area, not over the page: 409 `live_busy` asks as in
+    [CHD-05](#4-channel-page); other start failures show the server's message; while a recording runs,
+    "Live TV is unavailable while a recording is in progress"; when the stream stops
+    ([CHD-13](#4-channel-page), after its reconnect attempts), "Live TV stopped · ‹reason›". Choosing the
+    selected cell again opens the channel page as usual; choosing it after a failure retries the preview
+    instead.
+  - Opening another category clears the selection and stops the preview.
+- [ ] **CH-21 Keeping the preview.** Leaving the guide (opening a channel, another page, or the app going
+  to the background) stops the preview player and parks its viewer ([server rules](#live-tv)), so opening
+  the selected channel full screen continues the same stream without restarting it. Coming back keeps the
+  selection and starts the preview again, taking over the parked viewer.
 
 ## 4. Channel page
 
@@ -190,9 +241,9 @@ whole screen with the video, immersive and in landscape on phones.
   - Don't restart if this client is already playing this channel.
   - Don't autoplay again when the page is reloaded or reached with back or forward navigation.
 - [ ] **CHD-04 Starting live TV.** Send `POST /api/live/:channelId`. If this client already has a viewer id
-  (playing before, or switching channel), pass it as `replaces`, so the client never counts as "another
+  (playing before, switching channel, or a parked viewer from the guide's preview), pass it as `replaces`, so the client never counts as "another
   device" to itself. A client that plays `streamUrl` (below) passes `format: "ts"`.
-  - Show "Starting live stream…" while waiting.
+  - Show the loading indicator ([PC-08](#10-player-controls)) while waiting.
   - Play the returned `streamUrl` (a live MPEG-TS stream) as-is when the client's player can play a
     progressive TS stream (Android): it starts at the stream's next keyframe instead of waiting for a whole HLS
     segment. Otherwise (web) play `playlistUrl` as-is with an HLS player. See [keep-alive](#live-tv).
@@ -204,8 +255,10 @@ whole screen with the video, immersive and in landscape on phones.
 - [ ] **CHD-06 Live TV unavailable.** Show other start failures, including 409 with code `recording`, in a
   "Live TV unavailable" dialog with the server's message. Offer "Try again" unless a recording is running
   on any channel.
-- [ ] **CHD-07 Leaving.** Leaving the page or switching channel sends `DELETE /api/live/:sessionId` for
-  this client's viewer only. Other devices keep watching.
+- [ ] **CHD-07 Leaving.** Leaving the page parks this client's viewer ([server rules](#live-tv)): it is
+  removed (`DELETE /api/live/:sessionId`) a few seconds later unless the next page takes it over, so going
+  back to the guide's preview ([CH-21](#3-channels-page)) doesn't restart the stream. Switching channel
+  replaces the viewer. Only this client's viewer leaves; other devices keep watching.
 - [ ] **CHD-08 Other viewers.** While playing, if other devices watch the same channel, show "Also watched
   on N other device(s)" in the top bar of the controls.
 - [ ] **CHD-09 Recording on another channel.** While a recording runs on a different channel, the play
@@ -236,7 +289,7 @@ whole screen with the video, immersive and in landscape on phones.
   - **The server gives a reason** (a 4xx answer, e.g. `Taken over by another device`,
     `Stopped: no viewers`): playback has ended; continue below.
   - **No reason** (the playlist still answers, a 5xx or 429, or a network error): it's a hiccup. Keep the
-    last frame on screen with a "Reconnecting…" indicator over it, and retry loading after 1, 2, 4, 8 and
+    last frame on screen with the loading indicator ([PC-08](#10-player-controls)) over it, and retry loading after 1, 2, 4, 8 and
     15 seconds (about 30 seconds in all), asking the server again before each try. When playback runs
     again, hide the indicator and allow the full set of retries for the next hiccup. When the retries run
     out, playback has ended with "Connection to the stream was lost".
@@ -294,7 +347,7 @@ are called "Audio".
   fetch the live status first; if a recording is now running, drop the paused picture and show the page as
   CHD-09/CHD-10 describe; otherwise start live TV with CHD-04, so another device on another channel is asked
   about first (CHD-05) and errors show as in CHD-06. Playback resumes at the live edge, not where it was
-  paused. Show "Starting live stream…" over the picture while restarting.
+  paused. Show the loading indicator ([PC-08](#10-player-controls)) over the picture while restarting.
 
 ## 5. Record dialog
 
@@ -310,6 +363,8 @@ Creates or edits a schedule. It is opened from the channel page's Record button 
   - End: a date and time in local time. It starts at the start plus the default length: 60 minutes for a
     manual recording, the programme's end (SF-02) or the schedule's duration (SF-03).
   - The save button has focus when the dialog opens, so Enter or OK saves the suggested times at once.
+  - On TV, each date and time is set with − and + buttons: the day on one row, the hour and minute on the
+    next. Both rows are the same width (their first − and last + line up), centred in the dialog.
   - Send `durationMinutes` = end − start in whole minutes.
 - [ ] **SF-02 Filled in from a programme.** Title = programme title. Start = the programme's start, or now
   if it has already started. End = the programme's end, rounded up to a whole minute after the start (at
@@ -362,10 +417,12 @@ Details of one programme, and the way to record it. Opened from the guide on the
   [Record dialog](#5-record-dialog) in edit mode.
 - [ ] **SCH-04 Delete.** For any status except recording, "Delete" asks "Delete schedule?", showing the
   title, channel and time ("The schedule is removed. Any existing recordings are kept."). It sends
-  `DELETE /api/schedules/:id` and shows the toast "Schedule deleted".
+  `DELETE /api/schedules/:id` and shows the toast "Schedule deleted". Once the server confirms, the
+  schedule leaves the list at once, without waiting for the list to reload, and a reload that started
+  earlier doesn't bring it back. Until then the dialog stays open, showing it is working.
 - [ ] **SCH-05 Stop.** For a recording in progress, the button is "Stop". It asks "Stop recording?" ("The
   recording stops now. The part recorded so far is kept in Recordings."). It sends the same DELETE and
-  shows the toast "Recording stopped".
+  shows the toast "Recording stopped". The schedule leaves the list as in SCH-04.
 - [ ] **SCH-06 States.** Show "Loading schedules…", the error message on failure, and "No upcoming
   schedules. Pick a channel to record." when the list is empty.
 
@@ -386,7 +443,8 @@ Details of one programme, and the way to record it. Opened from the guide on the
   opens the [recording player](#9-recording-player-page). This includes recordings still in progress.
 - [ ] **REC-04 Delete.** For any status except recording, "Delete" asks "Delete recording?", showing the
   title, channel, start and size ("The video file is permanently deleted from disk. This cannot be
-  undone."). It sends `DELETE /api/recordings/:id` and shows the toast "Recording deleted". A recording in
+  undone."). It sends `DELETE /api/recordings/:id` and shows the toast "Recording deleted". The recording
+  leaves the list as schedules do (SCH-04). A recording in
   progress can't be deleted: stop it from Schedules first.
 - [ ] **REC-05 States.** Show "Loading recordings…", the error message on failure, and "No recordings yet."
   when the list is empty.
@@ -414,7 +472,7 @@ on the web a header row (back button and title) above the video, elsewhere the w
   buttons and the position and duration ("12:34 / 1:02:10"); the duration grows while the recording is in
   progress. The only action is "Details" (PLY-08).
 - [ ] **PLY-02 Start playback.** Send `POST /api/recordings/:id/play` and play the returned `playlistUrl`
-  with an HLS player. Show "Preparing playback…" while waiting. Starting can take up to about 20 seconds
+  with an HLS player. Show the loading indicator ([PC-08](#10-player-controls)) while waiting. Starting can take up to about 20 seconds
   for a recording that has only just begun.
 - [ ] **PLY-03 Resume.** Save the playback position on the device about every 3 seconds, per recording.
   - When a recording with a saved position of at least 5 seconds is opened, ask "You were watching this
@@ -469,6 +527,12 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
   then leaves the page.
 - [ ] **PC-07 Dialogs.** Opening a dialog from the controls (Audio & subtitles, Record, Details) leaves
   browser fullscreen first, so the dialog is visible.
+- [ ] **PC-08 Loading indicator.** Whenever video is on its way, every player (the channel page, the
+  recording player and the guide's preview, CH-20) shows the same indicator: a spinning ring in the primary
+  colour, centred over the player area, with no text. That covers starting (CHD-04, PLY-02), the video
+  loading until the first picture, buffering after a stall, reconnecting (CHD-13) and restarting after a
+  pause (CHD-19). Starting and the video loading use the same indicator in the same place, so it reads as
+  one. The platform's own buffering indicator is not used.
 
 ---
 
@@ -497,7 +561,14 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
 - **Keep-alive:** both URLs carry `?viewer=<sessionId>`. Every playlist reload keeps the viewer alive, which
   normal HLS playback does on its own, and so does an open `streamUrl` connection while data flows. A viewer that sends nothing for **45 seconds** is
   dropped, and the stream stops when no viewers are left. Always request the exact URL returned.
-- `DELETE /api/live/:sessionId` removes this viewer.
+- `DELETE /api/live/:sessionId` removes this viewer. The stream stops at once when it was the last one.
+- **Parked viewer:** a page that stops showing live TV (the guide's preview, the channel page) doesn't
+  remove its viewer at once. It keeps the viewer id in one app-wide slot and sends the `DELETE` 3 seconds
+  later, unless a live start took it first: the next start (preview or channel page) passes the parked id as
+  `replaces`. On the same channel the server then just swaps the viewers and the stream keeps running; on
+  another channel it switches without asking, as the viewer is this client's own. When the whole app goes
+  away at once (a web page closed or reloaded), there is no time to wait: send the `DELETE` for the parked
+  viewer and any viewer still playing right away.
 - 409 errors carry `details.code`:
   - `live_busy`: another device is watching another channel. `details` has `channelName` and `viewers`.
     Ask before retrying with `takeover: true`.

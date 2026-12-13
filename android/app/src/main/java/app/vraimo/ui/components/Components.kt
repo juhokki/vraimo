@@ -400,6 +400,12 @@ fun CenterMessage(text: String, modifier: Modifier = Modifier) =
         modifier = modifier.fillMaxWidth().padding(vertical = 24.dp),
     )
 
+/** Video on its way (spec PC-08): the one loading indicator of every player, centred, without text. */
+@Composable
+fun VideoLoading(modifier: Modifier = Modifier) {
+    CircularProgressIndicator(modifier.size(40.dp), color = VColors.Primary, strokeWidth = 4.dp)
+}
+
 /** .play-button */
 @Composable
 fun PlayButton(onClick: () -> Unit, enabled: Boolean, loading: Boolean, contentDescription: String, focusRequester: FocusRequester? = null) {

@@ -128,10 +128,15 @@ class PlaybackController(
     private val _reconnecting = MutableStateFlow(false)
     val reconnecting: StateFlow<Boolean> = _reconnecting.asStateFlow()
 
+    /** Playing is wanted but the player waits for media: the first picture, or more after a stall (PC-08). */
+    private val _buffering = MutableStateFlow(false)
+    val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
+
     private val _ui = MutableStateFlow(PlayerUiState())
     val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
 
     private fun publish() {
+        _buffering.value = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         _ui.value = PlayerUiState(
             paused = !player.playWhenReady,
             positionMs = player.currentPosition.coerceAtLeast(0),

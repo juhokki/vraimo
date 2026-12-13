@@ -3,6 +3,7 @@ package app.vraimo.ui.common
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
@@ -63,8 +64,18 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
     /** Where the selected category was picked, so returning scrolls to that entry. */
     var section by mutableStateOf(CategorySection.Favorites)
 
-    val channels = Resource(viewModelScope) { category.value?.let { api.channels(it) } }
+    /** The category last opened; TV puts focus back on it when returning to the list, and
+     *  the guide beside the list shows it (CH-06). */
+    var lastCategory by mutableStateOf<String?>(null)
+        private set
+
+    /** The category the guide shows: the selected one, or on small screens and TV while the list shows, the
+     *  one last opened, which stays beside the list (CH-06). */
+    private val shownCategory get() = category.value ?: lastCategory
+    val channels = Resource(viewModelScope) { shownCategory?.let { api.channels(it) } }
     val epg = EpgLoader(viewModelScope, api)
+    /** The guide's selection and preview (CH-20). */
+    val preview = GuidePreviewModel(container, api, viewModelScope)
 
     /** Local copy of the favorites so toggling is instant (CH-04); null until the server answered. */
     var favIds by mutableStateOf<Set<String>?>(null)
@@ -78,7 +89,7 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
         private set
 
     init {
-        viewModelScope.launch { category.drop(1).collect { channels.reload() } }
+        viewModelScope.launch { category.map { shownCategory }.distinctUntilChanged().drop(1).collect { channels.reload() } }
         viewModelScope.launch {
             favorites.state.collect { state -> state.data?.let { favIds = it.toSet() } }
         }
@@ -87,18 +98,30 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
     /** The drawer reset (LocalChannelsReset) already handled, so coming back from a channel keeps the guide open. */
     var handledReset = 0
 
-    /** The category last opened; TV puts focus back on it when returning to the list. */
-    var lastCategory by mutableStateOf<String?>(null)
-        private set
+    /** TV: the app opened on a category once (APP-01); later visits keep what the user chose. */
+    var autoOpened = false
 
     fun select(id: String, from: CategorySection) {
         section = from
-        category.value = id
+        // Another category: no selection (CH-20). Re-opening the one beside the list keeps it.
+        if (id != lastCategory) preview.clear()
         lastCategory = id
+        category.value = id
+    }
+
+    /** TV app start (APP-01): pick a category in the list and show its guide beside it, without opening it. */
+    fun showBeside(id: String, from: CategorySection) {
+        section = from
+        lastCategory = id
+        viewModelScope.launch { channels.reload() }
     }
 
     fun clearSelection() {
         category.value = null
+    }
+
+    override fun onCleared() {
+        preview.release()
     }
 
     fun toggleSection(which: CategorySection) {
@@ -137,11 +160,11 @@ const val RECORDING_STARTED = "Stopped: a recording started"
 const val AUDIO_CHANGED = "Audio track changed"
 
 /** The channel's saved audio as the player looks it up among the stream's renditions. */
-private fun audioPick(saved: ChannelAudio): TrackPick? =
+internal fun audioPick(saved: ChannelAudio): TrackPick? =
     saved.tracks?.let { trackPick(it, saved.selected, { t -> t.index }, { t -> t.language }) }
 
 /** The channel's saved subtitles as the player looks them up among the stream's subtitle tracks. */
-private fun subtitlePick(saved: ChannelSubtitles): TrackPick? =
+internal fun subtitlePick(saved: ChannelSubtitles): TrackPick? =
     saved.tracks?.let { trackPick(it, saved.selected, { t -> t.index }, { t -> t.language }) }
 
 /** ChannelDetail.tsx */
@@ -233,7 +256,11 @@ class ChannelDetailViewModel(
         liveError = null
         viewModelScope.launch {
             try {
-                val session = api.startLive(channelId, takeover, replaces = live?.sessionId ?: lastViewerId)
+                // A parked viewer (the guide's preview, or this screen before) is taken over too (CHD-04).
+                val parked = store.claimParked()
+                val replaces = live?.sessionId ?: lastViewerId ?: parked
+                if (parked != null && parked != replaces) store.park(parked)
+                val session = api.startLive(channelId, takeover, replaces = replaces)
                 lastViewerId = null
                 stoppedByRecording = false
                 streamFailure = null
@@ -328,7 +355,8 @@ class ChannelDetailViewModel(
         lastViewerId = session.sessionId
         endLive()
         controller.stop()
-        container.appScope.launch { runCatching { api.stopLive(session.sessionId) } }
+        // Parked: the guide's preview (or this screen when it comes back) takes the stream over (CHD-07).
+        store.park(session.sessionId)
     }
 
     /** Record dialog for the programme on now, or a manual hour when there's no guide data. */
@@ -357,11 +385,15 @@ class ChannelDetailViewModel(
 /** Schedules.tsx */
 class SchedulesViewModel(val api: VraimoApi) : ViewModel() {
     val schedules = Resource(viewModelScope, 10_000) { api.schedules() }
+    /** Removed on the server: left out of the list at once, even if a reload that started earlier still has them. */
+    val gone = mutableStateSetOf<Int>()
 }
 
 /** Recordings.tsx */
 class RecordingsViewModel(val api: VraimoApi) : ViewModel() {
     val recordings = Resource(viewModelScope, 10_000) { api.recordings() }
+    /** Removed on the server: left out of the list at once, even if a reload that started earlier still has them. */
+    val gone = mutableStateSetOf<Int>()
     /** Loads and polls only while the storage dialog collects it (spec REC-06). */
     val storage = Resource(viewModelScope, 10_000) { api.recordingStorage() }
 }

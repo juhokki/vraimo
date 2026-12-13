@@ -1,6 +1,15 @@
 package app.vraimo.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -105,6 +116,11 @@ private sealed interface CatEntry {
 @Composable
 fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
     val vm = vraimoViewModel { container, api -> ChannelsViewModel(container, api) }
+    // The preview stops (and parks its viewer) first, so the channel screen takes its stream over (CH-21).
+    val openChannel = { id: Int ->
+        vm.preview.pause()
+        onOpenChannel(id)
+    }
     val categories by vm.categories.state.collectAsStateWithLifecycle()
     val favoritesState by vm.favorites.state.collectAsStateWithLifecycle()
     val channels by vm.channels.state.collectAsStateWithLifecycle()
@@ -128,17 +144,24 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
         // TV works like small screens (list, then guide), so the guide gets the whole width.
         val wide = !tv && maxWidth >= WIDE_MIN
 
+        val reset = LocalChannelsReset.current.value
         // CH-07: large screens always show a category: the first favorite, else the first category.
-        LaunchedEffect(wide, categoryId, favoritesSettled, categories.data) {
-            if (!wide || categoryId != null || !favoritesSettled) return@LaunchedEffect
+        // APP-01: TV starts with that category selected in the list (focused) and its guide beside it, not opened.
+        val autoOpen = wide || (tv && !vm.autoOpened && reset == 0 && vm.lastCategory == null)
+        LaunchedEffect(autoOpen, categoryId, favoritesSettled, categories.data) {
+            if (!autoOpen || categoryId != null || !favoritesSettled) return@LaunchedEffect
             val first = favoriteList.firstOrNull()
-            when {
-                first != null -> vm.select(first.id, CategorySection.Favorites)
-                categories.data?.isNotEmpty() == true -> vm.select(categories.data!!.first().id, CategorySection.All)
+            val pick = when {
+                first != null -> first.id to CategorySection.Favorites
+                categories.data?.isNotEmpty() == true -> categories.data!!.first().id to CategorySection.All
+                else -> return@LaunchedEffect
+            }
+            if (wide) vm.select(pick.first, pick.second) else {
+                vm.showBeside(pick.first, pick.second)
+                vm.autoOpened = true
             }
         }
         // TV: picking Channels in the drawer always shows the category list, even when a guide was open.
-        val reset = LocalChannelsReset.current.value
         LaunchedEffect(reset) {
             if (reset != vm.handledReset) {
                 vm.handledReset = reset
@@ -158,21 +181,57 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                 // TV: returning to the list scrolls to and focuses the category just closed.
                 selectedId = categoryId ?: if (tv) vm.lastCategory else null,
                 scrollToSelected = wide || tv,
+                // Only while the list is what's shown: opening a category moves focus to the guide instead.
+                takeFocus = categoryId == null,
                 modifier = modifier,
             )
         }
         val guidePanel = @Composable { modifier: Modifier ->
-            val id = categoryId
+            // Small screens and TV: while the list shows, the guide beside it keeps the category last opened (CH-06).
+            val id = categoryId ?: if (wide) null else vm.lastCategory
             val name = categories.data?.firstOrNull { it.id == id }?.name
             // TV: the category list is gone, so move focus to the first channel once per opened category.
             val firstRow = remember { FocusRequester() }
+            // Keyed on the opened category: the guide beside the list (categoryId null) never takes focus.
             var focusedFirst by rememberSaveable(id) { mutableStateOf(false) }
-            val hasRows = channels.data?.isNotEmpty() == true
-            LaunchedEffect(tv, id, hasRows) {
-                if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
+            // The first row's cell on now exists once its guide data is in (channel names can't take focus).
+            val hasRows = channels.data?.firstOrNull()?.let { epg[it.id] != null } == true
+            // Until that cell exists, an invisible holder in the guide keeps focus, so it never falls back to the
+            // navigation drawer when the list slides away (CH-06).
+            val holder = remember { FocusRequester() }
+            var holding by remember { mutableStateOf(false) }
+            var holderFocused by remember { mutableStateOf(false) }
+            var leftHolder by remember { mutableStateOf(false) }
+            LaunchedEffect(categoryId) {
+                if (categoryId == null) focusedFirst = false
+                leftHolder = false
+            }
+            LaunchedEffect(tv, categoryId, hasRows) {
+                if (!tv || categoryId == null || focusedFirst) return@LaunchedEffect
+                if (hasRows) {
+                    // Moved on while waiting (e.g. to the back button): leave focus where it is.
+                    focusedFirst = if (leftHolder) true else firstRow.requestFocusWhenReady()
+                    holding = false
+                } else {
+                    holding = true
+                    holder.requestFocusWhenReady()
+                }
             }
             // TV: Left past the guide's left edge returns to the category list, like Back (CH-06).
             Column(modifier.leftExits(tv && !wide) { vm.clearSelection() }) {
+                Box(
+                    Modifier
+                        .size(1.dp)
+                        .focusRequester(holder)
+                        .onFocusChanged { f ->
+                            if (holderFocused && !f.isFocused) {
+                                holding = false
+                                leftHolder = true
+                            }
+                            holderFocused = f.isFocused
+                        }
+                        .focusable(holding),
+                )
                 Row(
                     // Same height as the category list header, so both titles share a line on large screens.
                     Modifier.fillMaxWidth().padding(bottom = 4.dp).heightIn(min = TapSize),
@@ -194,6 +253,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                     }
                 }
                 vm.favError?.let { ErrorText(it, Modifier.padding(bottom = 8.dp)) }
+                if (id != null) GuidePreview(vm.preview)
                 val list = channels.data
                 when {
                     channels.error != null -> ErrorText(channels.error.orEmpty())
@@ -205,9 +265,12 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         epgLoading = epgLoading,
                         channelsLoading = channels.loading,
                         onLoadGuide = vm.epg::load,
-                        onOpenChannel = onOpenChannel,
+                        isSelected = vm.preview::isSelected,
+                        onChoose = { c, p -> if (vm.preview.choose(c, p)) openChannel(c.id) },
+                        onOpen = { c -> openChannel(c.id) },
                         onSelectProgramme = { c, p -> selected = c to p },
                         firstRowFocus = firstRow,
+                        onLeftEdge = if (tv && !wide) ({ vm.clearSelection() }) else null,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -219,13 +282,50 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             end = padding.calculateEndPadding(dir),
             top = padding.calculateTopPadding(),
         )
-        when {
-            wide -> Row(content.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                categoryPanel(Modifier.width(if (tv) 300.dp else 280.dp).fillMaxHeight())
+        if (wide) {
+            Row(content.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                categoryPanel(Modifier.width(280.dp).fillMaxHeight())
                 guidePanel(Modifier.weight(1f).fillMaxHeight())
             }
-            categoryId == null -> categoryPanel(content.fillMaxSize())
-            else -> guidePanel(content.fillMaxSize())
+        } else {
+            // CH-06: the list slides in from the left and pushes the guide right by its width, so the guide stays
+            // partly visible (dimmed, not usable); choosing a category slides the list out again.
+            val browsing = categoryId == null
+            val listWidth = if (tv) 300.dp else minOf(maxWidth * 0.8f, 320.dp)
+            val slide by animateDpAsState(if (browsing) listWidth else 0.dp, tween(250), label = "categories")
+            Box(content.fillMaxSize().clipToBounds()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .offset { IntOffset(slide.roundToPx(), 0) }
+                        .alpha(if (browsing) 0.4f else 1f)
+                        .then(if (browsing) Modifier.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier),
+                ) {
+                    // Nothing beside the list before any category has been opened.
+                    if (categoryId != null || vm.lastCategory != null) guidePanel(Modifier.fillMaxSize())
+                    // Tapping the dimmed guide returns to it.
+                    if (browsing) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectTapGestures { vm.lastCategory?.let { vm.select(it, vm.section) } }
+                                },
+                        )
+                    }
+                }
+                // Composed while shown or sliding, so it can't take focus once it has slid out.
+                if (browsing || slide > 0.dp) {
+                    categoryPanel(
+                        Modifier
+                            .width(listWidth)
+                            .fillMaxHeight()
+                            .offset { IntOffset((slide - listWidth).roundToPx(), 0) }
+                            .background(VColors.Bg)
+                            .padding(end = 12.dp),
+                    )
+                }
+            }
         }
     }
 
@@ -262,6 +362,8 @@ private fun CategoryPanel(
     selectedId: String?,
     /** Large screens: keep the selected entry in view, in the section it was picked from (CH-08). */
     scrollToSelected: Boolean,
+    /** TV: focus the selected category (returning to the list). */
+    takeFocus: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val tv = LocalIsTv.current
@@ -281,14 +383,17 @@ private fun CategoryPanel(
         .takeIf { it >= 0 } ?: entries.indexOfFirst { it is CatEntry.Item && it.category.id == selectedId }
     val listState = rememberLazyListState()
     val selectedFocus = remember { FocusRequester() }
-    var focusedOnce by rememberSaveable { mutableStateOf(false) }
+    // Picking Channels in the TV drawer focuses the selected category again (APP-01, CH-06).
+    val reset = LocalChannelsReset.current.value
+    // (Saved state comes back with the page, so it records which pick it focused for rather than just "focused".)
+    var focusedFor by rememberSaveable { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(scrollToSelected, selectedIndex, categories != null) {
         if (scrollToSelected && selectedIndex >= 0) listState.scrollIntoView(selectedIndex)
     }
     // TV: start on the selected category rather than in the navigation drawer.
-    LaunchedEffect(tv, selectedIndex) {
-        if (tv && !focusedOnce && selectedIndex >= 0 && selectedFocus.requestFocusWhenReady()) focusedOnce = true
+    LaunchedEffect(tv, selectedIndex, takeFocus, reset) {
+        if (tv && takeFocus && focusedFor != reset && selectedIndex >= 0 && selectedFocus.requestFocusWhenReady()) focusedFor = reset
     }
 
     Column(modifier) {
