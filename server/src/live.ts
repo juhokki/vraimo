@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { channelAudio, channelSubtitles } from "./db.js";
 import { HlsSession, playlistUrl, tsStreamUrl } from "./hls.js";
+import { ProviderInput } from "./providerInput.js";
 import { liveTsOutputArgs, MAIN_PLAYLIST, streamCodecs, type RenditionLayout } from "./renditions.js";
 import { isRecording } from "./scheduler.js";
 import { createTrackParser, resolveAudioIndex, type ParsedTracks } from "./tracks.js";
@@ -201,13 +202,10 @@ async function openSession<T>(
   const session = new HlsSession(
     "live",
     [
-      "-rw_timeout", "15000000",
-      "-reconnect", "1",
-      "-reconnect_streamed", "1",
-      "-reconnect_on_network_error", "1",
-      "-reconnect_delay_max", "10",
       ...(shortAnalysis ? ["-analyzeduration", SHORT_ANALYSIS_US] : []),
-      "-i", streamUrl(channel.id),
+      // The server reads the provider (reconnecting as ffmpeg would) and passes it on without repeats.
+      "-f", "mpegts",
+      "-i", "pipe:0",
     ],
     layout,
     (s, error) => {
@@ -230,6 +228,7 @@ async function openSession<T>(
         else if (started) void restartLive(channel.id).catch((err) => console.error("[live] restart failed:", err));
       },
       stdoutOutput: { args: liveTsOutputArgs(layout.audio.map((a) => a.index)), stream: tsStream },
+      stdinInput: new ProviderInput(streamUrl(channel.id), `channel ${channel.id}`),
     },
   );
   const entry: Current = { session, channelId: channel.id, channelName: channel.name, viewers };

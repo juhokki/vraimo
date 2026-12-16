@@ -31,8 +31,16 @@ app.get("/api/hls/:sessionId/:file", (req, res) => {
   const { sessionId } = req.params;
   touchLiveViewer(sessionId, req.query.viewer);
   // An open live MPEG-TS stream keeps its viewer alive as data flows.
-  serveHlsFile(sessionId, req.params.file, res, typeof req.query.viewer === "string" ? req.query.viewer : undefined, () =>
-    touchLiveViewer(sessionId, req.query.viewer),
+  // A reconnecting MPEG-TS player continues from a point it names (`stream` and `from`, spec CHD-13).
+  const { stream, from } = req.query;
+  const resume = typeof stream === "string" && typeof from === "string" && /^\d+$/.test(from) ? { id: stream, ms: Number(from) } : undefined;
+  serveHlsFile(
+    sessionId,
+    req.params.file,
+    res,
+    typeof req.query.viewer === "string" ? req.query.viewer : undefined,
+    () => touchLiveViewer(sessionId, req.query.viewer),
+    resume,
   );
 });
 app.get("/api/vod/:id/:file", (req, res) => serveVodFile(req.params.id, req.params.file, res));

@@ -14,6 +14,7 @@ import {
   renditionOutputArgs,
   type RenditionLayout,
 } from "./renditions.js";
+import type { ProviderInput } from "./providerInput.js";
 import type { TsFanout } from "./tsFanout.js";
 
 export type HlsKind = "live" | "playback";
@@ -55,6 +56,8 @@ export class HlsSession {
       onStderr?: (chunk: string) => void;
       /** One more output, an MPEG-TS stream on stdout (`args` end in pipe:1), shared with players by `stream`. */
       stdoutOutput?: { args: string[]; stream: TsFanout };
+      /** ffmpeg's input on stdin (`inputArgs` read pipe:0): the provider's stream, read by the server. */
+      stdinInput?: ProviderInput;
     } = {},
   ) {
     this.dir = path.join(config.dataDir, kind, this.id);
@@ -71,11 +74,15 @@ export class HlsSession {
 
   start(): void {
     fs.mkdirSync(this.dir, { recursive: true });
-    const { onStderr, stdoutOutput } = this.options;
+    const { onStderr, stdoutOutput, stdinInput } = this.options;
     const output = renditionOutputArgs(this.dir, this.layout.audio.map((a) => a.index), this.kind === "live" ? "live" : "all");
     const logArgs = onStderr ? ["-loglevel", "info", "-nostats"] : ["-loglevel", "error"];
     const args = ["-hide_banner", ...logArgs, "-nostdin", ...this.inputArgs, ...output, ...(stdoutOutput?.args ?? [])];
-    const child = spawn(config.ffmpegPath, args, { stdio: ["ignore", stdoutOutput ? "pipe" : "ignore", "pipe"], windowsHide: true });
+    const child = spawn(config.ffmpegPath, args, {
+      stdio: [stdinInput ? "pipe" : "ignore", stdoutOutput ? "pipe" : "ignore", "pipe"],
+      windowsHide: true,
+    });
+    if (stdinInput && child.stdin) stdinInput.pipeTo(child.stdin);
     // Always read: a full pipe would stop ffmpeg, and with it every other output.
     child.stdout?.on("data", (c: Buffer) => stdoutOutput!.stream.push(c));
     this.child = child;
@@ -93,8 +100,11 @@ export class HlsSession {
         done = true;
         this.child = null;
         this.tsStream?.end();
+        stdinInput?.stop();
         if (err) this.exitError = `ffmpeg failed to start: ${err.message}`;
         else if (code !== 0) this.exitError = lastErrorLine(stderr) || `ffmpeg exited with code ${code}`;
+        // The input gave up (ffmpeg then just ends): its reason is the stream's.
+        else if (stdinInput?.error) this.exitError = stdinInput.error;
         if (!this.stopping) this.onUnexpectedExit?.(this, this.exitError);
         resolve();
       };
@@ -180,7 +190,15 @@ export const LIVE_TS_FILE = "live.ts";
  * Serves a session's file; the master is built per request, carrying `viewer` into its playlist URIs (live
  * keep-alive). LIVE_TS_FILE streams the live MPEG-TS until it stops, calling `onStreamData` as data is sent.
  */
-export function serveHlsFile(sessionId: string, file: string, res: Response, viewer?: string, onStreamData?: () => void): void {
+export function serveHlsFile(
+  sessionId: string,
+  file: string,
+  res: Response,
+  viewer?: string,
+  onStreamData?: () => void,
+  /** LIVE_TS_FILE: continue from this point of the stream when it is still kept (a reconnecting player). */
+  resume?: { id: string; ms: number },
+): void {
   const session = sessions.get(sessionId);
   if (!session) {
     const reason = tombstones.get(sessionId);
@@ -196,7 +214,7 @@ export function serveHlsFile(sessionId: string, file: string, res: Response, vie
     return;
   }
   if (file === LIVE_TS_FILE) {
-    if (session.tsStream) session.tsStream.subscribe(res, onStreamData ?? (() => {}));
+    if (session.tsStream) session.tsStream.subscribe(res, onStreamData ?? (() => {}), resume);
     else res.status(404).json({ error: "Not found" });
     return;
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Response } from "express";
 
 /**
@@ -13,6 +14,12 @@ import type { Response } from "express";
  * is kept: a client joining gets the latest PAT and PMT, then that, then the live data, and starts at once.
  * ffmpeg's mpegts muxer marks keyframes with the random access indicator. A stream without video is cut at its
  * PAT instead (ffmpeg repeats it every 0.1 s).
+ *
+ * **Resuming.** Each response tells where it starts in the stream: `X-Stream-Id` (this stream; a new one after a
+ * restart) and `X-Stream-Time` (ms on the stream's clock, which runs without jumps, of the first data sent). The
+ * last RESUME_HISTORY_MS sent are kept, so a player that reconnects can ask for the point it stopped at and get the
+ * stream from the keyframe before it: it continues there, neither showing frames again nor missing any (spec CHD-13).
+ * It then stays that far behind the live stream.
  *
  * Clients never slow the stream down: ffmpeg writes the HLS renditions too, so stdout is always read, and a client
  * that falls too far behind is disconnected.
@@ -33,11 +40,22 @@ const MAX_CLOCK_STEP_MS = 10_000;
 const MAX_WAITING_BYTES = 256 * 1024 * 1024;
 /** The kept stream is dropped past this (a channel with very rare keyframes); clients then join at the next one. */
 const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+/** How much of the sent stream is kept for reconnecting players (RESUME_HISTORY_MAX_BYTES at most). */
+const RESUME_HISTORY_MS = 30_000;
+const RESUME_HISTORY_MAX_BYTES = 64 * 1024 * 1024;
 /** A client with this much unsent data has stalled: disconnect it. */
 const MAX_CLIENT_BACKLOG = 8 * 1024 * 1024;
 /** PMT stream types of video (MPEG-1/2, MPEG-4, H.264, HEVC, CAVS, VC-1). */
 const VIDEO_TYPES = new Set([0x01, 0x02, 0x10, 0x1b, 0x24, 0x42, 0xea]);
 const PCR_WRAP = 2 ** 33;
+
+/** A sent group, kept for reconnecting players. */
+interface Sent {
+  data: Buffer;
+  streamMs: number;
+  /** Byte offset in `data` of the last point a player can start at, or -1. */
+  cutAt: number;
+}
 
 interface Client {
   res: Response;
@@ -77,6 +95,13 @@ export class TsFanout {
   /** The stream sent since the latest keyframe (since the start until the first one), or null when over the cap. */
   private cache: Buffer[] | null = [];
   private cacheBytes = 0;
+  /** Stream time of the cache's first data. */
+  private cacheStartMs = 0;
+  /** Sent as `X-Stream-Id`: tells this stream from the next one, whose clock starts again. */
+  readonly id = randomUUID();
+  /** The stream sent in the last RESUME_HISTORY_MS, oldest first. */
+  private history: Sent[] = [];
+  private historyBytes = 0;
   private ended = false;
   /** When the first keyframe was sent (Date.now()), or null. */
   firstKeyframeAt: number | null = null;
@@ -113,11 +138,21 @@ export class TsFanout {
     return this.firstKeyframeAt !== null;
   }
 
-  /** Sends the stream to `res` until it ends or the client goes; `onData` runs whenever data is sent. */
-  subscribe(res: Response, onData: () => void): void {
+  /**
+   * Sends the stream to `res` until it ends or the client goes; `onData` runs whenever data is sent. With `resume`
+   * (a point of this stream), it starts at the last keyframe at or before it, if that was kept; otherwise at the
+   * latest keyframe.
+   */
+  subscribe(res: Response, onData: () => void, resume?: { id: string; ms: number }): void {
     res.status(200);
     res.setHeader("Content-Type", "video/mp2t");
     res.setHeader("Cache-Control", "no-cache, no-store");
+    const from = resume?.id === this.id ? this.resumePoint(resume.ms) : -1;
+    // Where this response starts on the stream's clock: the kept keyframe, the cache, or the next data to be sent.
+    const startMs =
+      from >= 0 ? this.history[from].streamMs : this.cache?.length ? this.cacheStartMs : (this.waiting[0]?.streamMs ?? this.streamMs);
+    res.setHeader("X-Stream-Id", this.id);
+    res.setHeader("X-Stream-Time", String(Math.round(startMs)));
     if (this.ended) {
       res.end();
       return;
@@ -127,7 +162,11 @@ export class TsFanout {
     this.clients.add(client);
     res.on("close", () => this.clients.delete(client));
     // A cache that starts at a keyframe already follows a PAT and PMT; send them again so the player has them first.
-    const head = [this.pat, this.pmt, ...(this.cache ?? [])].filter((b): b is Buffer => b !== null);
+    const kept =
+      from >= 0
+        ? [this.history[from].data.subarray(this.history[from].cutAt), ...this.history.slice(from + 1).map((s) => s.data)]
+        : (this.cache ?? []);
+    const head = [this.pat, this.pmt, ...kept].filter((b): b is Buffer => b !== null);
     if (head.length > 0) this.send(client, Buffer.concat(head));
   }
 
@@ -139,7 +178,17 @@ export class TsFanout {
     this.timer = null;
     this.waiting = [];
     this.cache = null;
+    this.history = [];
+    this.historyBytes = 0;
     this.disconnectAll();
+  }
+
+  /** Index in `history` of the last group with a keyframe at or before `ms`, or -1. */
+  private resumePoint(ms: number): number {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      if (this.history[i].cutAt >= 0 && this.history[i].streamMs <= ms) return i;
+    }
+    return -1;
   }
 
   /** Starts the next group, at a PCR (null: before the first one). Advances the stream clock. */
@@ -176,8 +225,17 @@ export class TsFanout {
       if (this.firstKeyframeAt === null) this.firstKeyframeAt = Date.now();
       this.cache = [Buffer.concat(packets.slice(group.cut))];
       this.cacheBytes = this.cache[0].length;
+      this.cacheStartMs = group.streamMs;
     }
     const data = Buffer.concat(packets);
+    this.history.push({ data, streamMs: group.streamMs, cutAt: group.cut * PACKET });
+    this.historyBytes += data.length;
+    while (
+      this.history.length > 1 &&
+      (this.history[0].streamMs < group.streamMs - RESUME_HISTORY_MS || this.historyBytes > RESUME_HISTORY_MAX_BYTES)
+    ) {
+      this.historyBytes -= this.history.shift()!.data.length;
+    }
     if (group.cut < 0 && this.cache) {
       this.cache.push(data);
       this.cacheBytes += data.length;
@@ -209,6 +267,9 @@ export class TsFanout {
     this.startWall = Date.now() - first.streamMs;
     this.cache = [];
     this.cacheBytes = 0;
+    // The kept stream is before the jump: players start again from the new keyframe.
+    this.history = [];
+    this.historyBytes = 0;
     this.disconnectAll();
   }
 
