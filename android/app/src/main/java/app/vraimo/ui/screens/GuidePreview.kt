@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,9 +48,10 @@ import app.vraimo.ui.theme.VType
  * The guide's preview area (spec CH-20): a small live player for the selected cell's channel on the left and the
  * programme on the right. Always the same height, so the grid below never moves. The player stops and its viewer
  * is parked while the guide is in the background or left, and starts again when it is back (CH-21).
+ * Tapping the player or the title opens the selected channel ([onOpen]); taps only, so TV focus never lands here.
  */
 @Composable
-fun GuidePreview(model: GuidePreviewModel, modifier: Modifier = Modifier) {
+fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val tv = LocalIsTv.current
     val now = rememberNow(60_000)
     LifecycleEventEffect(Lifecycle.Event.ON_START) { model.resume() }
@@ -65,7 +68,11 @@ fun GuidePreview(model: GuidePreviewModel, modifier: Modifier = Modifier) {
                 .aspectRatio(16f / 9f)
                 .clip(VShapes.Radius)
                 .background(Color.Black)
-                .border(1.dp, VColors.Border, VShapes.Radius),
+                .border(1.dp, VColors.Border, VShapes.Radius)
+                .then(
+                    if (selection != null && model.message == null) Modifier.pointerInput(onOpen) { detectTapGestures { onOpen() } }
+                    else Modifier,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val message = model.message
@@ -85,14 +92,17 @@ fun GuidePreview(model: GuidePreviewModel, modifier: Modifier = Modifier) {
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (selection != null) {
+            // While browsing on TV the text follows the focused cell; the player stays on the selection (CH-20).
+            val info = model.shownInfo
+            if (info != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ChannelLogo(selection.channel.logo, size = 24.dp)
-                    Muted(selection.channel.name, style = VType.Small, maxLines = 1)
+                    ChannelLogo(info.channel.logo, size = 24.dp)
+                    Muted(info.channel.name, style = VType.Small, maxLines = 1)
                 }
-                val p = selection.programme
+                val p = info.programme
                 Text(
                     p?.title ?: "No programme",
+                    Modifier.pointerInput(onOpen) { detectTapGestures { onOpen() } },
                     style = (if (tv) VType.SectionTitle else VType.Body).merge(VType.Strong),
                     color = if (p == null) VColors.Muted else VColors.Text,
                     maxLines = 2,

@@ -2,6 +2,7 @@ package app.vraimo.player
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -20,11 +21,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.SeekPoint
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import app.vraimo.data.parseErrorBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +46,8 @@ import kotlin.math.abs
 
 /** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
 private val RETRY_DELAYS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+/** How long a stream error message stays (spec CHD-13). */
+private const val ERROR_MESSAGE_MS = 3_000L
 private const val CONNECTION_LOST = "Connection to the stream was lost"
 
 /** What the custom player controls show. [paused] = the user paused (not just buffering). */
@@ -72,6 +83,47 @@ private const val BUFFER_FOR_PLAYBACK_MS = 1_000
 private data class Failure(val status: Int?, val message: String, val explained: Boolean)
 
 /**
+ * A point on live TV's MPEG-TS stream (spec CHD-13): the stream ([id], from `X-Stream-Id`) and a time on its clock
+ * ([ms]). A response's `X-Stream-Time` is where its data starts, so player position + that = stream time.
+ */
+private data class StreamPoint(val id: String, val ms: Long)
+
+private const val TAG = "PlaybackController"
+
+/** How long a reconnected stream may take to buffer past the last frame shown before playing on without it. */
+private const val RESUME_WAIT_MS = 10_000L
+/** Buffered past the resume point before jumping there, so playback doesn't stall at once. */
+private const val RESUME_MARGIN_MS = 500L
+
+/**
+ * The live MPEG-TS stream can't be seeked, so the player would always start a reconnected stream at its first frame.
+ * It says it can be, at byte 0 only: the player then jumps within what it has buffered (decoding from the keyframe
+ * without showing the frames before the target), which is all a reconnect needs (CHD-13).
+ */
+private object BufferSeekMap : SeekMap {
+    override fun isSeekable() = true
+    override fun getDurationUs() = C.TIME_UNSET
+    override fun getSeekPoints(timeUs: Long) = SeekMap.SeekPoints(SeekPoint.START)
+}
+
+private class BufferSeekableExtractor(private val inner: Extractor) : Extractor by inner {
+    override fun init(output: ExtractorOutput) = inner.init(object : ExtractorOutput by output {
+        override fun seekMap(seekMap: SeekMap) = output.seekMap(BufferSeekMap)
+    })
+}
+
+private class BufferSeekableExtractorsFactory(private val inner: ExtractorsFactory) : ExtractorsFactory {
+    override fun createExtractors(): Array<Extractor> = inner.createExtractors().map(::BufferSeekableExtractor).toTypedArray()
+    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
+        inner.createExtractors(uri, responseHeaders).map(::BufferSeekableExtractor).toTypedArray()
+}
+
+/** Live TV's stream isn't retried by the player itself (it would replay from the keyframe): failures reach [recover]. */
+private object NoRetry : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
+}
+
+/**
  * ExoPlayer wrapper; port of web/src/components/VideoPlayer.tsx.
  * Owned by a ViewModel so playback survives configuration changes.
  */
@@ -85,14 +137,27 @@ class PlaybackController(
     private val sourceFactory = HlsMediaSource.Factory(OkHttpDataSource.Factory(http))
         .setExtractorFactory(MultiTrackHlsExtractorFactory())
 
+    /** Where the current response of live TV's stream starts (its headers); null until it answers. */
+    @Volatile private var streamStart: StreamPoint? = null
+
     // Live TV's MPEG-TS stream (spec CHD-04). Its TS reader keeps every subtitle stream (single PMT mode), and
     // closed captions only as declared (none), instead of an empty CEA-608 track.
     private val tsSourceFactory = ProgressiveMediaSource.Factory(
-        OkHttpDataSource.Factory(http),
-        DefaultExtractorsFactory().setTsExtractorFlags(
-            DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS,
+        OkHttpDataSource.Factory(
+            http.newBuilder().addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                val id = response.header("X-Stream-Id")
+                val ms = response.header("X-Stream-Time")?.toLongOrNull()
+                if (response.isSuccessful && id != null && ms != null) streamStart = StreamPoint(id, ms)
+                response
+            }.build(),
         ),
-    )
+        BufferSeekableExtractorsFactory(
+            DefaultExtractorsFactory().setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS,
+            ),
+        ),
+    ).setLoadErrorHandlingPolicy(NoRetry)
 
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setLoadControl(
@@ -128,6 +193,23 @@ class PlaybackController(
     private val _reconnecting = MutableStateFlow(false)
     val reconnecting: StateFlow<Boolean> = _reconnecting.asStateFlow()
 
+    /** A stream error playback carries on from, shown briefly by the full players (spec CHD-13); null = none. */
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    private var errorJob: Job? = null
+
+    /** A newer message replaces the shown one and gets its own 3 seconds; null hides it. */
+    private fun showError(text: String?) {
+        errorJob?.cancel()
+        _errorMessage.value = text
+        if (text != null) {
+            errorJob = scope.launch {
+                delay(ERROR_MESSAGE_MS)
+                _errorMessage.value = null
+            }
+        }
+    }
+
     /** Playing is wanted but the player waits for media: the first picture, or more after a stall (PC-08). */
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
@@ -138,7 +220,8 @@ class PlaybackController(
     private fun publish() {
         _buffering.value = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         _ui.value = PlayerUiState(
-            paused = !player.playWhenReady,
+            // Held while resuming after a reconnect: that isn't a pause.
+            paused = !player.playWhenReady && !resuming,
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
             muted = player.volume == 0f,
@@ -146,6 +229,12 @@ class PlaybackController(
     }
 
     fun togglePlay() {
+        if (resuming) {
+            // Shown as playing while it resumes: pausing then means stop waiting and stay paused.
+            cancelResume()
+            player.playWhenReady = false
+            return
+        }
         player.playWhenReady = !player.playWhenReady
     }
 
@@ -191,6 +280,7 @@ class PlaybackController(
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != Player.STATE_ENDED) return
                 // A live stream ends only when the server stops it or the connection breaks: ask why (CHD-13).
+                if (liveTs) Log.w(TAG, "Live stream ended at ${player.currentPosition} ms")
                 if (liveTs) recover(generation, null) else onEnded?.invoke()
             }
 
@@ -288,6 +378,10 @@ class PlaybackController(
         attempt = 0
         recovering = false
         _reconnecting.value = false
+        showError(null)
+        cancelResume()
+        resumeAt = null
+        streamStart = null
         val start = startPositionMs
         if (start != null) player.setMediaSource(createSource(url), start) else player.setMediaSource(createSource(url))
         player.prepare()
@@ -301,17 +395,89 @@ class PlaybackController(
             sourceFactory.createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         }
 
-    /** Loads the stream again after a failure. The MPEG-TS stream is opened anew: the server sends it from its latest keyframe. */
+    /**
+     * Loads the stream again after a failure. The MPEG-TS stream is opened anew: the server sends it from its latest
+     * keyframe, which is usually before the last frame shown, so it continues from that frame instead (CHD-13).
+     */
     private fun reload() {
         val url = src ?: return
-        if (liveTs) player.setMediaSource(createSource(url))
+        if (!liveTs) {
+            player.prepare()
+            return
+        }
+        // The last frame shown, on the stream's clock. A retry that failed before showing anything keeps the earlier one.
+        streamStart?.let { start ->
+            val shown = StreamPoint(start.id, start.ms + player.currentPosition.coerceAtLeast(0))
+            val earlier = resumeAt
+            resumeAt = if (earlier != null && earlier.id == shown.id && earlier.ms >= shown.ms) earlier else shown
+        }
+        streamStart = null
+        // The server sends from the kept keyframe before that frame (or, no longer kept, its latest keyframe).
+        val target = resumeAt
+        val resumeUrl = if (target == null) url else Uri.parse(url).buildUpon()
+            .appendQueryParameter("stream", target.id)
+            .appendQueryParameter("from", target.ms.toString())
+            .build().toString()
+        player.setMediaSource(createSource(resumeUrl))
         player.prepare()
+        target?.let(::resumeFrom)
+    }
+
+    /** The last frame shown before the stream broke: where a reconnect continues (CHD-13). */
+    private var resumeAt: StreamPoint? = null
+    private var resumeJob: Job? = null
+    /** Held (not playing) until the reconnected stream has buffered past [resumeAt]. */
+    private var resuming = false
+
+    /**
+     * Holds playback until the new response has buffered past [target], then jumps there within the buffer. Plays on
+     * from the response's start when it is another stream (the server restarted it) or starts after the target.
+     */
+    private fun resumeFrom(target: StreamPoint) {
+        cancelResume()
+        val gen = generation
+        resuming = true
+        _reconnecting.value = true
+        player.playWhenReady = false
+        resumeJob = scope.launch {
+            val deadline = System.currentTimeMillis() + RESUME_WAIT_MS
+            var offset: Long? = null
+            while (System.currentTimeMillis() < deadline) {
+                val start = streamStart
+                if (start != null) {
+                    if (start.id != target.id || start.ms > target.ms) break
+                    val wanted = target.ms - start.ms
+                    if (player.bufferedPosition >= wanted + RESUME_MARGIN_MS) {
+                        offset = wanted
+                        break
+                    }
+                }
+                delay(50)
+            }
+            if (gen != generation) return@launch
+            val start = streamStart
+            Log.i(TAG, if (offset != null) "Reconnected: continuing at ${target.ms} ms, skipping ${offset} ms shown before"
+                else "Reconnected: playing from the start (stream ${if (start?.id == target.id) "starts at ${start.ms} ms, after ${target.ms} ms" else "changed or didn't answer"})")
+            offset?.let(player::seekTo)
+            resuming = false
+            resumeAt = null
+            player.playWhenReady = true
+        }
+    }
+
+    private fun cancelResume() {
+        resumeJob?.cancel()
+        resumeJob = null
+        resuming = false
     }
 
     fun stop() {
         generation++
         recovering = false
         _reconnecting.value = false
+        showError(null)
+        cancelResume()
+        resumeAt = null
         src = null
         player.stop()
         player.clearMediaItems()
@@ -326,6 +492,9 @@ class PlaybackController(
         generation++
         recovering = false
         _reconnecting.value = false
+        showError(null)
+        cancelResume()
+        resumeAt = null
         player.playWhenReady = false
         player.stop()
         publish()
@@ -337,6 +506,10 @@ class PlaybackController(
     }
 
     private fun handleError(error: PlaybackException) {
+        // Why streams break (diagnostics): the error and its innermost cause.
+        val cause = generateSequence(error.cause) { it.cause }.lastOrNull()
+        Log.w(TAG, "Playback error ${error.errorCodeName} at ${player.currentPosition} ms" +
+            (cause?.let { ": ${it.javaClass.simpleName}: ${it.message}" } ?: ""))
         when {
             error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
                 player.seekToDefaultPosition()
@@ -346,6 +519,7 @@ class PlaybackController(
             error.errorCode in 4000..4999 && !mediaRetried -> {
                 // Like hls.recoverMediaError(): one retry for decoder trouble.
                 mediaRetried = true
+                showError("Stream error · Video decoding error")
                 reload()
                 return
             }
@@ -381,6 +555,7 @@ class PlaybackController(
                 fail(gen, failure.status, failure.message)
                 return@launch
             }
+            showError("Stream error · ${if (failure.status != null) failure.message else "Network error"} · Reconnecting…")
             _reconnecting.value = true
             delay(RETRY_DELAYS_MS[attempt++])
             recovering = false
@@ -392,6 +567,7 @@ class PlaybackController(
     private fun fail(gen: Int, status: Int?, message: String) {
         if (gen != generation) return
         generation++
+        showError(null)
         lastPositionSeconds = positionSeconds
         player.playWhenReady = false
         onFatal?.invoke(status, message)

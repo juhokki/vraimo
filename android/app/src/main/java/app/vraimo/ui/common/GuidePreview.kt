@@ -34,6 +34,10 @@ class GuidePreviewModel(container: AppContainer, private val api: VraimoApi, pri
 
     var selection by mutableStateOf<Selection?>(null)
         private set
+    /** TV: the cell the D-pad is on, whose text the preview shows without playing it (CH-20); null = none. */
+    var browsing by mutableStateOf<Selection?>(null)
+    /** What the preview's text describes: the focused cell while browsing, otherwise the selection. */
+    val shownInfo: Selection? get() = browsing ?: selection
     /** This preview's viewer while it plays. */
     var session by mutableStateOf<StreamSession?>(null)
         private set
@@ -145,16 +149,6 @@ class GuidePreviewModel(container: AppContainer, private val api: VraimoApi, pri
     fun resume() {
         shown = true
         if (selection != null && session == null && message == null) start()
-    }
-
-    /** Another category: no selection, no preview (CH-20). */
-    fun clear() {
-        val wasShown = shown
-        pause()
-        shown = wasShown
-        selection = null
-        message = null
-        busy = null
     }
 
     fun release() {

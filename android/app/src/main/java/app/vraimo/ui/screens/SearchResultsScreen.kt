@@ -110,7 +110,7 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
             IconButtonV(VIcons.Back, "Back", onBack, style = BtnStyle.Ghost, tint = VColors.Primary)
             PageTitle(if (query.isBlank()) "Search results" else "Results for “$query”", Modifier.weight(1f))
         }
-        GuidePreview(vm.preview)
+        GuidePreview(vm.preview, onOpen = { vm.preview.selection?.let { openChannel(it.channel.id) } })
         val list = channels.data
         when {
             channels.error != null && list == null -> ErrorText(channels.error.orEmpty())
@@ -127,6 +127,8 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
                 onOpen = { c -> openChannel(c.id) },
                 onSelectProgramme = { c, p -> selected = c to p },
                 firstRowFocus = firstRow,
+                onBrowse = if (tv) ({ c, p -> vm.preview.browsing = GuidePreviewModel.Selection(c, p) }) else null,
+                onBrowseEnd = { vm.preview.browsing = null },
                 onLeftEdge = if (tv) onBack else null,
                 modifier = Modifier.weight(1f),
             )

@@ -124,6 +124,7 @@ export default function RecordingPlayer() {
         {session ? (
           <VideoPlayer
             key={session.sessionId}
+            errorMessages
             onVideo={setVideo}
             src={session.playlistUrl}
             startPosition={startPosition}

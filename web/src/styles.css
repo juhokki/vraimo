@@ -989,6 +989,23 @@ select:focus,
   border-top-color: var(--primary);
 }
 
+/* A stream error the player carries on from (spec CHD-13): just below the loading indicator, for 3 seconds. */
+.player-error-message {
+  position: absolute;
+  top: calc(50% + 40px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: 0.85rem;
+  text-align: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .video-loading {
   position: absolute;
   inset: 0;
@@ -1707,8 +1724,7 @@ select:focus,
 /* The cell the preview plays (CH-17) */
 .epg-prog.selected {
   border-color: var(--primary);
-  box-shadow: inset 0 0 0 2px var(--primary);
-  background: color-mix(in srgb, var(--primary) 32%, var(--surface));
+  background: color-mix(in srgb, var(--primary) 50%, var(--surface));
 }
 
 .epg-noprog .epg-prog-title {

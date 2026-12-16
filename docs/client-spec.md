@@ -69,6 +69,9 @@ client disagree, raise it and fix one of them.
   taking over live TV from another device, and starting a recording now while someone is watching live TV.
   Each confirmation names the item it affects and explains the consequence. On TV the confirming button
   has focus when it opens, so OK carries out the action; elsewhere Cancel has focus.
+- [ ] **APP-09 Version.** The settings screen shows the app's version below its other contents, in small
+  muted text: "Version ‹version›" (Android: the app's `versionName`, e.g. "Version 0.4.0"). The web client
+  has no settings screen.
 
 ## 2. Channel search
 
@@ -175,7 +178,8 @@ Categories and a programme guide for the channels in the selected category.
   across the whole timeline when it has none ("No programme · No guide data" when the channel has no guide
   data). It is chosen like a programme on now.
 - [ ] **CH-17 Selecting and opening a channel.** Choosing a programme on now, or a "No programme" cell,
-  that isn't selected selects it: it is marked in the grid and the preview plays it
+  that isn't selected selects it: it is marked in the grid (a strong primary-colour background; its border
+  is no wider than other cells') and the preview plays it
   ([CH-20](#3-channels-page)). Only one cell is selected. Choosing the selected cell opens the
   [channel page](#4-channel-page) and starts live playback. A long press (Android: touch, or holding OK on
   TV) or a double click (web) opens the channel page at once, selected or not.
@@ -202,11 +206,20 @@ Categories and a programme guide for the channels in the selected category.
     ([CHD-13](#4-channel-page), after its reconnect attempts), "Live TV stopped · ‹reason›". Choosing the
     selected cell again opens the channel page as usual; choosing it after a failure retries the preview
     instead.
-  - On the web, the player and the programme title (or "No programme") are clickable while something is
-    selected: clicking either opens the [channel page](#4-channel-page) and starts live playback, as
-    choosing the selected cell does ([CH-17](#3-channels-page)). The player isn't clickable while it shows
-    a failure. Both show a pointer cursor; the title is a keyboard-focusable button.
-  - Opening another category clears the selection and stops the preview.
+  - While something is selected, clicking or tapping the player or the programme title (or "No programme")
+    opens the [channel page](#4-channel-page) and starts live playback, as choosing the selected cell does
+    ([CH-17](#3-channels-page)). The player doesn't react while it shows a failure. On the web both show a
+    pointer cursor and the title is a keyboard-focusable button. On TV they aren't focusable, so D-pad
+    navigation is unchanged; OK on the selected cell opens the channel.
+  - **Browsing.** When guide cells are reached by focus (the D-pad on TV, the keyboard on the web; not
+    touch or mouse), the preview's text follows the focused cell: its channel, programme, time range,
+    progress bar (only for a programme on now) and description, or "No programme". This applies to any cell,
+    including later programmes. The player doesn't follow: it keeps playing the selection until a cell is
+    chosen with OK or Enter ([CH-17](#3-channels-page)). With nothing selected, the player keeps showing
+    "Select a programme to preview it". When focus leaves the guide's cells, the text shows the selection
+    again.
+  - Opening another category keeps the selection and the preview playing; the selected cell is marked in
+    the new category's guide when that channel is in it.
 - [ ] **CH-21 Keeping the preview.** Leaving the guide (opening a channel, another page, or the app going
   to the background) stops the preview player and parks its viewer ([server rules](#live-tv)), so opening
   the selected channel full screen continues the same stream without restarting it. Coming back keeps the
@@ -297,6 +310,22 @@ whole screen with the video, immersive and in landscape on phones.
     15 seconds (about 30 seconds in all), asking the server again before each try. When playback runs
     again, hide the indicator and allow the full set of retries for the next hiccup. When the retries run
     out, playback has ended with "Connection to the stream was lost".
+  - **Continue where it stopped** (clients playing `streamUrl`). Reconnecting, a new `streamUrl` response
+    starts at the latest keyframe, usually before the last frame shown. Before reconnecting, note that frame
+    on the stream's clock (the response's `X-Stream-Time` plus the player's position, with its
+    `X-Stream-Id`), and reconnect with `?stream=‹X-Stream-Id›&from=‹ms›` added to `streamUrl`. Keep the last
+    frame with the loading indicator until the new response has buffered past that frame, then continue from
+    there, so nothing is shown twice and nothing is missed. If the new response is of
+    another stream (a different `X-Stream-Id`), starts after that frame, or doesn't get there within 10
+    seconds, play it from its start. Retries that fail before showing anything keep the frame noted first.
+    The player itself doesn't retry this stream: every interruption comes here, so it also gets its message.
+  - **A quick message for each error.** The full players (the channel page and the recording player, not
+    the guide's preview) show a short message in a small dark pill centred just below the loading indicator
+    for 3 seconds whenever the stream errors and the player carries on: "Stream error · ‹cause› ·
+    Reconnecting…" before each retry above (‹cause› is the server's message for a 5xx or 429 answer,
+    otherwise "Network error"), and "Stream error · Video decoding error" when the player recovers from a
+    decoding error by itself. A newer message replaces the shown one and starts its 3 seconds again. It
+    doesn't block the controls and isn't shown once playback has ended (the notice below takes over).
   - **When playback has ended,** leave this viewer (`DELETE /api/live/:sessionId`) and show a notice over the
     last frame, not a dialog: "Live TV stopped", the reason, and "Try again" (starts live TV again with
     CHD-04; not offered while a recording is running). Failures to start live TV are CHD-05 and CHD-06.
@@ -559,7 +588,9 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
   master playlist; `streamUrl` is the same stream as one live MPEG-TS stream (video, every audio track as AAC,
   every DVB subtitle stream). A client joining a running stream gets it from its latest keyframe. The server
   sends it at real-time pace, a few seconds ahead of playback, even when the provider sends faster; a client
-  that stops reading is disconnected. The answer
+  that stops reading is disconnected. Providers sometimes send a stretch of a channel a second time; the server
+  drops such repeats from both `playlistUrl` and `streamUrl`, so where it did, the stream simply continues
+  with later content (its timestamps may jump forward). Players carry on without treating that as an error. The answer
   comes once the requested `format` can be played: with `hls` (the default) once every HLS playlist exists,
   with `ts` once the MPEG-TS stream has its first keyframe, which is usually seconds sooner.
 - **Keep-alive:** both URLs carry `?viewer=<sessionId>`. Every playlist reload keeps the viewer alive, which
@@ -589,6 +620,13 @@ The server behaviour a client depends on. The routes are in `server/src/routes/`
 When the server stops an HLS stream, requests for it return **410** with `{ "error": "<reason>" }`. To find
 out why playback stopped, fetch the playlist URL again and read the reason. A live `streamUrl` just ends when
 the stream stops; fetch `playlistUrl` for the reason.
+
+Every `streamUrl` response has the headers `X-Stream-Id` (the shared stream; it changes when the stream
+restarts) and `X-Stream-Time` (where the response's data starts, in ms on the stream's own clock, which
+runs on without jumps). A response starts at the stream's latest keyframe. With `?stream=‹id›&from=‹ms›`
+(the same stream's id) it starts instead at the last keyframe at or before `ms`, if that is among the last 30
+seconds the server keeps, and continues from there at real-time pace, so that client stays behind the live
+stream by that much. [CHD-13](#4-channel-page) uses this to continue where playback stopped.
 
 | Reason | Stream | What the client does |
 | --- | --- | --- |

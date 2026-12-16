@@ -1,5 +1,6 @@
 package app.vraimo.ui.screens
 
+import app.vraimo.ui.common.GuidePreviewModel
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -253,7 +254,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                     }
                 }
                 vm.favError?.let { ErrorText(it, Modifier.padding(bottom = 8.dp)) }
-                if (id != null) GuidePreview(vm.preview)
+                if (id != null) GuidePreview(vm.preview, onOpen = { vm.preview.selection?.let { openChannel(it.channel.id) } })
                 val list = channels.data
                 when {
                     channels.error != null -> ErrorText(channels.error.orEmpty())
@@ -270,6 +271,8 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         onOpen = { c -> openChannel(c.id) },
                         onSelectProgramme = { c, p -> selected = c to p },
                         firstRowFocus = firstRow,
+                        onBrowse = if (tv) ({ c, p -> vm.preview.browsing = GuidePreviewModel.Selection(c, p) }) else null,
+                        onBrowseEnd = { vm.preview.browsing = null },
                         onLeftEdge = if (tv && !wide) ({ vm.clearSelection() }) else null,
                         modifier = Modifier.weight(1f),
                     )

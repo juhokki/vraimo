@@ -9,6 +9,13 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.vraimo.ui.theme.VType
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -28,13 +35,20 @@ import app.vraimo.ui.components.PlayerScaffold
 
 /**
  * The video picture only; the controls are drawn in Compose (PlayerScaffold). The loading indicator (spec PC-08)
- * shows while the player buffers or reconnects, or while [loading] (e.g. restarting live TV).
+ * shows while the player buffers or reconnects, or while [loading] (e.g. restarting live TV). With [errorMessages]
+ * (the full players), a stream error playback carries on from shows briefly below it (spec CHD-13).
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier, loading: Boolean = false) {
+fun PlayerSurface(
+    controller: PlaybackController,
+    modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    errorMessages: Boolean = false,
+) {
     val buffering by controller.buffering.collectAsStateWithLifecycle()
     val reconnecting by controller.reconnecting.collectAsStateWithLifecycle()
+    val errorMessage by controller.errorMessage.collectAsStateWithLifecycle()
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -53,6 +67,21 @@ fun PlayerSurface(controller: PlaybackController, modifier: Modifier = Modifier,
             onRelease = { it.player = null },
         )
         if (loading || buffering || reconnecting) VideoLoading(Modifier.align(Alignment.Center))
+        val message = errorMessage
+        if (errorMessages && message != null) {
+            Text(
+                message,
+                Modifier
+                    .align(Alignment.Center)
+                    .offset(y = 56.dp)
+                    .padding(horizontal = 16.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                color = Color.White,
+                style = VType.Small,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api";
 import EpgGrid from "../components/EpgGrid";
+import GuidePreview from "../components/GuidePreview";
 import type { Category } from "../types";
 import { useApi } from "../useApi";
+import { useGuideSelection } from "../useGuideSelection";
 
 type SectionKey = "favorites" | "all";
 type Sections = Record<SectionKey, boolean>;
@@ -112,6 +114,9 @@ export default function Channels() {
   // The section the category was picked from is kept in the URL (and so in the channel page's back link),
   // so returning scrolls to that entry rather than the same category in the other section.
   const section: SectionKey = params.get("section") === "all" ? "all" : "favorites";
+  const guideFrom = `/channels?category=${encodeURIComponent(shownCategory ?? "")}${section === "all" ? "&section=all" : ""}`;
+  // The guide's selection and preview belong to the page, so changing category keeps them (CH-20).
+  const guide = useGuideSelection("/channels", guideFrom);
 
   function selectCategory(id: string, from: SectionKey) {
     const next = new URLSearchParams(params);
@@ -284,6 +289,8 @@ export default function Channels() {
           )}
         </div>
         {favError && <p className="error epg-notice">{favError}</p>}
+        {/* Above the list's states, so it keeps playing through a category change (CH-20). */}
+        {shownCategory && <GuidePreview {...guide.preview} />}
         {channels.error && <p className="error">{channels.error}</p>}
         {channels.loading && !channels.data && shownCategory && (
           <div className="loading-state" role="status">
@@ -295,8 +302,11 @@ export default function Channels() {
         {shownCategory && channels.data && channels.data.length > 0 && (
           <EpgGrid
             channels={channels.data}
-            from={`/channels?category=${encodeURIComponent(shownCategory)}${section === "all" ? "&section=all" : ""}`}
+            from={guideFrom}
             loading={channels.loading}
+            selection={guide.selection}
+            onChoose={guide.choose}
+            onBrowse={guide.browse}
           />
         )}
       </div>

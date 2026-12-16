@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useNavigate } from "react-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent } from "react";
 import { formatTime, progressPercent } from "../format";
 import type { Channel, EpgProgramme, ScheduleDefaults } from "../types";
 import { useChannelEpg } from "../useChannelEpg";
 import ChannelLogo from "./ChannelLogo";
-import GuidePreview, { type PreviewSelection } from "./GuidePreview";
+import type { PreviewSelection } from "./GuidePreview";
 import { programmeDefaults } from "../programme";
 import ProgrammeDialog from "./ProgrammeDialog";
 import ScheduleForm from "./ScheduleForm";
+import { sameCell } from "../useGuideSelection";
 
 const PAGE_SIZE = 100;
 /** Below this height (no rows rendered yet) the loading overlay uses the whole visible grid. */
@@ -28,11 +28,9 @@ interface Selected {
   programme: EpgProgramme;
 }
 
-// Scroll position and selection per page (the `from` path), kept for the session so Back from a channel
-// returns to the same spot in the guide with the same preview (spec CH-08, CH-21).
-const savedScroll = new Map<string, { top: number; left: number; limit: number; selection: PreviewSelection | null }>();
-const sameCell = (a: PreviewSelection | null, channel: Channel, programme: EpgProgramme | null) =>
-  !!a && a.channel.id === channel.id && (a.programme?.start ?? null) === (programme?.start ?? null);
+// Scroll position per page (the `from` path), kept for the session so Back from a channel returns to the same
+// spot in the guide (spec CH-08).
+const savedScroll = new Map<string, { top: number; left: number; limit: number }>();
 const listKey = (channels: Channel[]) => channels.map((c) => c.id).join(",");
 
 interface Props {
@@ -41,24 +39,29 @@ interface Props {
   from: string;
   /** The channel list itself is being (re)loaded, e.g. after switching category. */
   loading?: boolean;
+  /** The cell the preview plays (CH-17, CH-20); the page owns it, with the preview above the grid. */
+  selection: PreviewSelection | null;
+  /** A programme on now or a "No programme" cell was chosen. */
+  onChoose: (channel: Channel, programme: EpgProgramme | null) => void;
+  /** Keyboard browsing (CH-20): a cell got focus from the keyboard, or (null) focus left the cells. */
+  onBrowse?: (cell: PreviewSelection | null) => void;
 }
 
-export default function EpgGrid({ channels, from, loading = false }: Props) {
+export default function EpgGrid({ channels, from, loading = false, selection, onChoose, onBrowse }: Props) {
+  // Only keyboard focus browses (not a mouse click), like the D-pad on TV.
+  const browse = (e: FocusEvent<HTMLButtonElement>, channel: Channel, programme: EpgProgramme | null) => {
+    onBrowse?.(e.currentTarget.matches(":focus-visible") ? { channel, programme } : null);
+  };
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const { epg, loading: epgLoading } = useChannelEpg(channels);
   const [restore] = useState(() => savedScroll.get(from));
   const [limit, setLimit] = useState(() => restore?.limit ?? PAGE_SIZE);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Selected | null>(null);
-  // The cell the preview plays (CH-17, CH-20).
-  const [selection, setSelection] = useState<PreviewSelection | null>(() => restore?.selection ?? null);
-  const [retryKey, setRetryKey] = useState(0);
-  const previewFailed = useRef(false);
   const [record, setRecord] = useState<{ channel: Channel; defaults: ScheduleDefaults } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [trackArea, setTrackArea] = useState<CSSProperties | undefined>();
-  const navigate = useNavigate();
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), MINUTE);
@@ -78,25 +81,15 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
     if (key === shownList.current) return;
     shownList.current = key;
     setLimit(PAGE_SIZE);
-    setSelection(null);
     scrollRef.current?.scrollTo({ top: 0, left: 0 });
   }, [channels]);
 
   const remember = () => {
     const el = scrollRef.current;
-    if (el) savedScroll.set(from, { top: el.scrollTop, left: el.scrollLeft, limit, selection });
+    if (el) savedScroll.set(from, { top: el.scrollTop, left: el.scrollLeft, limit });
   };
-  // More rows rendered, or another selection: keep them for returning here.
-  useEffect(remember, [limit, from, selection]);
-
-  const open = (c: Channel) => navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
-  // A programme on now or a "No programme" cell: the first choice selects it and starts the preview, the next
-  // opens the channel (so a double click opens it at once). After a failed preview, choosing it retries.
-  const choose = (c: Channel, p: EpgProgramme | null) => {
-    if (!sameCell(selection, c, p)) setSelection({ channel: c, programme: p });
-    else if (previewFailed.current) setRetryKey((k) => k + 1);
-    else open(c);
-  };
+  // More rows rendered: keep them for returning here.
+  useEffect(remember, [limit, from]);
 
   const windowStart = floorToSlot(now);
   const windowEnd = useMemo(() => {
@@ -182,15 +175,16 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
 
   return (
     <>
-      <GuidePreview
-        selection={selection}
-        retryKey={retryKey}
-        onFailedChange={(failed) => (previewFailed.current = failed)}
-        onOpen={() => selection && open(selection.channel)}
-        now={now}
-      />
       <div className="epg-grid-wrap" ref={wrapRef} aria-busy={showLoading}>
-        <div className="epg-grid" ref={setRefs} onScroll={remember}>
+        <div
+          className="epg-grid"
+          ref={setRefs}
+          onScroll={remember}
+          // Focus left the cells: the preview's text shows the selection again (CH-20).
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onBrowse?.(null);
+          }}
+        >
           <div className="epg-grid-inner" style={{ width: `calc(var(--epg-ch-w) + ${trackWidth}px)` }}>
             <div className="epg-head">
               <div className="epg-corner" />
@@ -227,7 +221,8 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
                           type="button"
                           className={`epg-prog epg-noprog${sameCell(selection, c, null) ? " selected" : ""}`}
                           style={{ left: toPx(start - windowStart), width: Math.max(toPx(end - start) - 2, 2) }}
-                          onClick={() => choose(c, null)}
+                          onClick={() => onChoose(c, null)}
+                          onFocus={(e) => browse(e, c, null)}
                         >
                           <span className="epg-prog-title truncate">No programme</span>
                           {list.length === 0 && <span className="epg-prog-time truncate">No guide data</span>}
@@ -246,7 +241,8 @@ export default function EpgGrid({ channels, from, loading = false }: Props) {
                           className={`epg-prog${isNow ? " now" : ""}${isNow && sameCell(selection, c, p) ? " selected" : ""}`}
                           style={{ left: toPx(start - windowStart), width: Math.max(toPx(end - start) - 2, 2) }}
                           // CH-17/CH-18: on now selects (then opens); later programmes show the dialog.
-                          onClick={() => (isNow ? choose(c, p) : setSelected({ channel: c, programme: p }))}
+                          onClick={() => (isNow ? onChoose(c, p) : setSelected({ channel: c, programme: p }))}
+                          onFocus={(e) => browse(e, c, p)}
                           title={p.title}
                         >
                           <span className="epg-prog-title truncate">{p.title}</span>

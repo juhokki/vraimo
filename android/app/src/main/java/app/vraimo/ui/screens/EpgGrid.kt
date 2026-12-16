@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -90,8 +91,8 @@ private val HEAD_HEIGHT = 40.dp
 private const val MARGIN_SLOTS = 3
 /** Focused guide cell: lighter than Surface2 (the on-air highlight), so focus stands out on it too. */
 private val FocusedCell = Color(0xFF3A3A44)
-/** The selected cell (CH-17): tinted with the primary colour. */
-private val SelectedCell = Color(0xFF3B2F5C)
+/** The selected cell (CH-17): half primary colour, half Surface. */
+private val SelectedCell = Color(0xFF55308D)
 
 /** Rows beyond the visible ones whose guide data is fetched ahead. */
 
@@ -149,6 +150,9 @@ fun EpgGrid(
     onSelectProgramme: (Channel, EpgProgramme) -> Unit,
     /** Attached to the first row's cell on now, so the caller can move focus into the guide. */
     firstRowFocus: FocusRequester? = null,
+    /** TV browsing (CH-20): a cell got focus (null when focus left the cells), for the preview's text. */
+    onBrowse: ((Channel, EpgProgramme?) -> Unit)? = null,
+    onBrowseEnd: (() -> Unit)? = null,
     /** TV: Left on a row's first cell (the guide's left edge), e.g. back to the category list (CH-06). Without it
      *  focus would move on to whatever lies left, such as the header's back button. */
     onLeftEdge: (() -> Unit)? = null,
@@ -284,7 +288,7 @@ fun EpgGrid(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(VColors.Border))
 
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) onBrowseEnd?.invoke() }) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                     GuideRow(
@@ -292,9 +296,10 @@ fun EpgGrid(
                         focusRequester = if (i == 0) firstRowFocus else null,
                         requesterFor = { start -> requesterFor(c.id, start) },
                         onVertical = moveVertically?.let { move -> { cell: Cell, dir: Int -> move(i, cell, dir) } },
-                        onCellFocused = { start ->
+                        onCellFocused = { start, programme ->
                             focusChannel = c.id
                             focusStart = start
+                            onBrowse?.invoke(c, programme)
                         },
                         programmes = epg[c.id],
                         windowStart = windowStart,
@@ -353,8 +358,8 @@ private fun GuideRow(
     requesterFor: (Long?) -> FocusRequester,
     /** TV: Up (-1) or Down (+1) pressed on a cell; true when it moved the focus. */
     onVertical: ((Cell, Int) -> Boolean)?,
-    /** A cell in this row got focus: the programme's start time, or null for "No programme". */
-    onCellFocused: (Long?) -> Unit,
+    /** A cell in this row got focus: the programme's start time and the programme, or nulls for "No programme". */
+    onCellFocused: (Long?, EpgProgramme?) -> Unit,
     programmes: List<EpgProgramme>?,
     windowStart: Long,
     windowEnd: Long,
@@ -403,7 +408,7 @@ private fun GuideRow(
                             // CH-17/CH-18: on now selects (then opens); a later programme shows the dialog.
                             onClick = { if (cell.isNow) onChoose(channel, p) else if (p != null) onSelectProgramme(channel, p) },
                             onLongClick = if (cell.isNow) ({ onOpen(channel) }) else null,
-                            onFocused = { onCellFocused(cell.key) },
+                            onFocused = { onCellFocused(cell.key, p) },
                             focusRequester = requesterFor(cell.key),
                             highlighted = cell.isNow && p != null,
                             selected = cell.isNow && isSelected(channel.id, p?.start),
@@ -474,7 +479,6 @@ private fun GuideCell(
     // column. A thicker border and a lighter background mark focus.
     val stroke = when {
         focused -> if (tv) 3.dp else 2.dp
-        selected -> 2.dp
         else -> 1.dp
     }
     val strokeColor = if (focused || highlighted || selected) VColors.Primary else VColors.Border

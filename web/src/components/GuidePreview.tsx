@@ -21,13 +21,14 @@ export interface PreviewSelection {
 
 interface Props {
   selection: PreviewSelection | null;
+  /** The cell keyboard focus is on, whose text is shown without playing it (CH-20); null = the selection's. */
+  browsing?: PreviewSelection | null;
   /** Changing it starts the preview again (choosing the selected cell after a failure). */
   retryKey: number;
   /** Whether the preview has failed, so choosing the selected cell retries it instead of opening the channel. */
   onFailedChange: (failed: boolean) => void;
   /** Opens the selected channel's page (clicking the player or the title). */
   onOpen: () => void;
-  now: number;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -37,7 +38,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
  * details. Its viewer is parked when the selection changes or the guide goes, so the next start (another
  * selection, or the channel page) takes the stream over instead of restarting it.
  */
-export default function GuidePreview({ selection, retryKey, onFailedChange, onOpen, now }: Props) {
+export default function GuidePreview({ selection, browsing, retryKey, onFailedChange, onOpen }: Props) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
   const channel = selection?.channel ?? null;
   const channelId = channel?.id ?? null;
   const [session, setSession] = useState<StreamSession | null>(null);
@@ -113,7 +119,9 @@ export default function GuidePreview({ selection, retryKey, onFailedChange, onOp
   }, [channelId]);
 
   const subtitlesShown = canShowSubtitles();
-  const programme = selection?.programme ?? null;
+  // While browsing with the keyboard the text follows the focused cell; the player stays on the selection.
+  const info = browsing ?? selection;
+  const programme = info?.programme ?? null;
   const nowIso = new Date(now).toISOString();
   const onAir = programme && programme.start <= nowIso && programme.end > nowIso;
 
@@ -157,13 +165,13 @@ export default function GuidePreview({ selection, retryKey, onFailedChange, onOp
         )}
       </div>
       <div className="guide-preview-info">
-        {channel && (
+        {info && (
           <>
             <div className="guide-preview-channel">
-              <ChannelLogo src={channel.logo} />
-              <span className="truncate">{channel.name}</span>
+              <ChannelLogo src={info.channel.logo} />
+              <span className="truncate">{info.channel.name}</span>
             </div>
-            <button type="button" className="guide-preview-title" onClick={onOpen} title={`Watch ${channel.name}`}>
+            <button type="button" className="guide-preview-title" onClick={onOpen} title={`Watch ${channel?.name ?? info.channel.name}`}>
               {programme?.title ?? "No programme"}
             </button>
             {programme && (

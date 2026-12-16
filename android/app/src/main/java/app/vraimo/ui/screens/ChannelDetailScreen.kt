@@ -185,7 +185,7 @@ fun ChannelDetailScreen(
             leaving -> Unit
             playing || paused || failure != null -> {
                 // The loading indicator (PC-08) also covers restarting after a pause (CHD-19).
-                PlayerSurface(vm.controller, Modifier.fillMaxSize(), loading = paused && (vm.resuming || vm.startingLive))
+                PlayerSurface(vm.controller, Modifier.fillMaxSize(), loading = paused && (vm.resuming || vm.startingLive), errorMessages = true)
                 if (failure != null) {
                     StreamFailureNotice(
                         message = failure,

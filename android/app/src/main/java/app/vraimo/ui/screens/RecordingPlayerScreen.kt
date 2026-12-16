@@ -99,7 +99,7 @@ fun RecordingPlayerScreen(recordingId: Int, onBack: () -> Unit) {
     ) {
         val resumeAt = vm.resumeAt
         when {
-            playing -> PlayerSurface(vm.controller, Modifier.fillMaxSize())
+            playing -> PlayerSurface(vm.controller, Modifier.fillMaxSize(), errorMessages = true)
             resumeAt != null -> {
                 StageCard {
                     VCard {

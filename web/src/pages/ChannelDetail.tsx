@@ -273,6 +273,7 @@ export default function ChannelDetail() {
           <>
             <VideoPlayer
               key={playerSession.sessionId}
+              errorMessages
               src={playerSession.playlistUrl}
               frozen={!live}
               audio={trackPick(tracks, audio.data?.selected)}

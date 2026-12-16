@@ -6,6 +6,8 @@ import type { TrackPick } from "../trackPick";
 /** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 const CONNECTION_LOST = "Connection to the stream was lost";
+/** How long a stream error message stays (spec CHD-13). */
+const ERROR_MESSAGE_MS = 3_000;
 
 interface Props {
   src: string;
@@ -27,6 +29,8 @@ interface Props {
   audio?: TrackPick | null;
   /** DVB subtitles to draw over the video (spec CHD-15, PLY-09); null = none. Switches without reloading. */
   subtitles?: TrackPick | null;
+  /** Show a short message whenever the stream errors and playback carries on (spec CHD-13): the full players. */
+  errorMessages?: boolean;
 }
 
 /** Video on its way (spec PC-08): the one loading indicator of every player, centred over it, without text. */
@@ -111,6 +115,7 @@ export default function VideoPlayer({
   onVideo,
   audio,
   subtitles,
+  errorMessages,
 }: Props) {
   const audioRef = useRef(audio);
   audioRef.current = audio;
@@ -131,6 +136,21 @@ export default function VideoPlayer({
   const frozenRef = useRef(frozen);
   frozenRef.current = frozen;
   const [reconnecting, setReconnecting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const errorMessagesRef = useRef(errorMessages);
+  errorMessagesRef.current = errorMessages;
+  // A newer message replaces the shown one and gets its own 3 seconds.
+  const showError = (text: string | null) => {
+    clearTimeout(errorTimer.current);
+    if (text === null || !errorMessagesRef.current) {
+      setErrorMessage(null);
+      return;
+    }
+    setErrorMessage(text);
+    errorTimer.current = setTimeout(() => setErrorMessage(null), ERROR_MESSAGE_MS);
+  };
+  useEffect(() => () => clearTimeout(errorTimer.current), []);
   // Playing is wanted but the video waits for media: the first picture, or more after a stall (PC-08).
   const [waiting, setWaiting] = useState(true);
 
@@ -151,11 +171,13 @@ export default function VideoPlayer({
       if (failure.explained || attempt >= RETRY_DELAYS_MS.length) {
         recovering = false;
         setReconnecting(false);
+        showError(null);
         stopLoading();
         video.pause();
         onFatalRef.current(failure.status, failure.message);
         return;
       }
+      showError(`Stream error · ${failure.status !== null ? failure.message : "Network error"} · Reconnecting…`);
       setReconnecting(true);
       retryTimer = setTimeout(() => {
         recovering = false;
@@ -194,6 +216,7 @@ export default function VideoPlayer({
       disposed = true;
       clearTimeout(retryTimer);
       setReconnecting(false);
+      showError(null);
       video.removeEventListener("playing", enforceStart);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("waiting", onWaiting);
@@ -239,6 +262,7 @@ export default function VideoPlayer({
     hls.on(Hls.Events.ERROR, (_e, data) => {
       if (!data.fatal) return;
       if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        showError("Stream error · Video decoding error");
         hls.recoverMediaError();
         return;
       }
@@ -281,6 +305,7 @@ export default function VideoPlayer({
     hlsRef.current?.stopLoad();
     videoRef.current?.pause();
     setReconnecting(false);
+    showError(null);
   }, [frozen]);
 
   return (
@@ -293,6 +318,11 @@ export default function VideoPlayer({
       />
       <canvas ref={canvasRef} className="player-subtitles" aria-hidden="true" />
       {(loading || ((waiting || reconnecting) && !frozen)) && <VideoLoading />}
+      {errorMessage && !frozen && (
+        <div className="player-error-message" role="status">
+          {errorMessage}
+        </div>
+      )}
       {overlay && <div className="player-overlay">{overlay}</div>}
     </div>
   );

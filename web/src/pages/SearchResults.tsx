@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { loadChannels, matchChannels } from "../channelIndex";
 import EpgGrid from "../components/EpgGrid";
+import GuidePreview from "../components/GuidePreview";
 import type { Channel } from "../types";
+import { useGuideSelection } from "../useGuideSelection";
 
 const MAX_RESULTS = 50;
 
@@ -24,6 +26,9 @@ export default function SearchResults() {
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
 
+  const from = `/search/results?${params}`;
+  const guide = useGuideSelection(from, from);
+
   const results = useMemo(() => matchChannels(channels ?? [], query, MAX_RESULTS), [channels, query]);
 
   function back() {
@@ -43,6 +48,7 @@ export default function SearchResults() {
           </button>
           <h1 className="page-title truncate epg-heading">{query ? `Results for “${query}”` : "Search results"}</h1>
         </div>
+        <GuidePreview {...guide.preview} />
         {error && <p className="error">{error}</p>}
         {!channels && !error && (
           <div className="loading-state" role="status">
@@ -51,7 +57,7 @@ export default function SearchResults() {
           </div>
         )}
         {channels && results.length === 0 && <p className="muted center">No channels found</p>}
-        {results.length > 0 && <EpgGrid channels={results} from={`/search/results?${params}`} />}
+        {results.length > 0 && <EpgGrid channels={results} from={from} selection={guide.selection} onChoose={guide.choose} onBrowse={guide.browse} />}
       </div>
     </section>
   );

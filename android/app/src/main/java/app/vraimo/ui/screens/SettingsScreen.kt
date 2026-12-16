@@ -139,5 +139,9 @@ fun SettingsScreen() {
     ) {
         PageTitle("Settings")
         ServerForm(initial = api.baseUrl.toString().trimEnd('/'))
+        // APP-09: the app's version.
+        val context = LocalContext.current
+        val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+        if (version != null) Muted("Version $version", Modifier.padding(top = 12.dp), style = VType.Small)
     }
 }

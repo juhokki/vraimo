@@ -103,8 +103,7 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
 
     fun select(id: String, from: CategorySection) {
         section = from
-        // Another category: no selection (CH-20). Re-opening the one beside the list keeps it.
-        if (id != lastCategory) preview.clear()
+        // Another category keeps the selection and the preview playing (CH-20).
         lastCategory = id
         category.value = id
     }
