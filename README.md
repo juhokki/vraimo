@@ -1,6 +1,8 @@
 # Vraimo
 
-IPTV player that runs on a Node.js server and serves multiple clients. The goal of the project is to be able to play IPTV streams on different devices and provide a reliable way to record streams. 
+IPTV player that runs on a Node.js server and serves multiple clients. The goal of the project is to be able to play IPTV streams on different devices and provide a reliable way to record streams.
+
+**Website:** https://juhokki.github.io/vraimo/
 
 ## Requirements
 
