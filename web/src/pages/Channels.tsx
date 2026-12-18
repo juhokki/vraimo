@@ -15,7 +15,7 @@ const DEFAULT_SECTIONS: Sections = { favorites: true, all: false };
 // Per-viewer convenience only; storage may be unavailable (private mode etc.).
 function loadSections(): Sections {
   try {
-    return { ...DEFAULT_SECTIONS, ...JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? "{}") };
+    return { ...DEFAULT_SECTIONS, ...(JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? "{}") as Partial<Sections>) };
   } catch {
     return DEFAULT_SECTIONS;
   }
@@ -124,12 +124,12 @@ export default function Channels() {
     if (from === "all") next.set("section", "all");
     else next.delete("section");
     // On phones opening a category is a new history entry, so the system back button returns to the list.
-    navigate({ search: `?${next}` }, { replace: isDesktop, state: isDesktop ? null : { fromList: true } });
+    void navigate({ search: `?${next}` }, { replace: isDesktop, state: isDesktop ? null : { fromList: true } });
   }
 
   function backToList() {
     if ((location.state as { fromList?: boolean } | null)?.fromList) {
-      navigate(-1);
+      void navigate(-1);
     } else {
       setParams(
         (prev) => {
@@ -148,6 +148,7 @@ export default function Channels() {
     if (isDesktop && !params.get("category") && firstCategory) {
       selectCategory(firstCategory, favIds.has(firstCategory) ? "favorites" : "all");
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once the categories load, or the layout changes
   }, [firstCategory, isDesktop]);
 
   // Desktop: bring the active category into view in the sidebar, in the section it was picked from.

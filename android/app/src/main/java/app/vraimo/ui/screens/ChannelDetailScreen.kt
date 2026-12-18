@@ -141,7 +141,7 @@ fun ChannelDetailScreen(
     var leaving by remember { mutableStateOf(false) }
     val leave = {
         leaving = true
-        vm.stopLive()
+        vm.leave()
         onBack()
     }
     if (tv) BackHandler(onBack = leave) else FullscreenEffect(true, leave)

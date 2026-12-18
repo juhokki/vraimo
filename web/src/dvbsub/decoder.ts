@@ -374,13 +374,18 @@ type Emit = (code: number, run: number) => void;
 function read2bit(data: Uint8Array, pos: number, emit: Emit): number {
   const bits = new Bits(data, pos);
   while (!bits.done()) {
+    // Each switch bit is read only when the one before it was 0 (EN 300 743, 2-bit/pixel code string).
     const code = bits.get(2);
     if (code) {
       emit(code, 1);
-    } else if (bits.get(1)) {
+      continue;
+    }
+    if (bits.get(1)) {
       const run = bits.get(3) + 3;
       emit(bits.get(2), run);
-    } else if (bits.get(1)) {
+      continue;
+    }
+    if (bits.get(1)) {
       emit(0, 1);
     } else {
       const s = bits.get(2);
@@ -401,14 +406,19 @@ function read2bit(data: Uint8Array, pos: number, emit: Emit): number {
 function read4bit(data: Uint8Array, pos: number, emit: Emit): number {
   const bits = new Bits(data, pos);
   while (!bits.done()) {
+    // Each switch bit is read only when the one before it was 1 (EN 300 743, 4-bit/pixel code string).
     const code = bits.get(4);
     if (code) {
       emit(code, 1);
-    } else if (!bits.get(1)) {
+      continue;
+    }
+    if (!bits.get(1)) {
       const run = bits.get(3);
       if (run === 0) break; // end of string
       emit(0, run + 2);
-    } else if (!bits.get(1)) {
+      continue;
+    }
+    if (!bits.get(1)) {
       const run = bits.get(2) + 4;
       emit(bits.get(4), run);
     } else {

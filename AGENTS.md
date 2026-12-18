@@ -11,6 +11,6 @@ When you change client behaviour or UI:
    code. Keep its feature IDs and checklists consistent.
 2. **Implement it in every client.** Make the change in all clients unless the user says to change only
    some of them.
-3. **Verify against the spec.** Check each client you changed against the updated spec items, and build
-   and run it. Clients must stay in sync with the spec: if a client and the spec disagree, fix one of
+3. **Verify against the spec.** Check each client you changed against the updated spec items, and build,
+   lint and run it (`npm run lint` for the server and web client, `./gradlew lint` in `android/`). Clients must stay in sync with the spec: if a client and the spec disagree, fix one of
    them rather than leaving the mismatch.

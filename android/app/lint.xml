@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Lint settings (run with ./gradlew lint). Every warning fails the build; these are the deliberate exceptions. -->
+<lint>
+    <!-- Vraimo servers usually run on the local network over plain HTTP, and channel logos are often http:// URLs. -->
+    <issue id="InsecureBaseConfiguration" severity="ignore" />
+    <!-- Backup of the app's settings (the server address) is wanted; there are no special backup rules. -->
+    <issue id="DataExtractionRules" severity="ignore" />
+    <!-- The TV banner is a single xhdpi image, as Android TV expects; every other drawable is a vector. -->
+    <issue id="IconMissingDensityFolder" severity="ignore" />
+    <!-- Newer library versions: they change from day to day and need the network, so they aren't lint failures. -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+</lint>

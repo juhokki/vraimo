@@ -200,7 +200,7 @@ export default function RecordingPlayer() {
           channelName={r?.title ?? "Recording"}
           audio={audioTracks.length > 1 ? { tracks: audioTracks, selected: audioChoice ?? audioTracks[0].index } : undefined}
           subtitles={subTracks.length > 0 ? { tracks: subTracks, selected: subChoice } : undefined}
-          onSave={async (choice) => {
+          onSave={(choice) => {
             if (choice.audio !== undefined) setAudioChoice(choice.audio);
             if (choice.subtitles !== undefined) setSubChoice(choice.subtitles);
             setShowAudio(false);

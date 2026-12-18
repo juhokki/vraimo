@@ -28,7 +28,7 @@ private const val PARK_MS = 3_000L
 /** The live stream this device is playing (viewerId = sessionId from startLive). */
 data class MyLive(val viewerId: String, val channelId: Int)
 
-/** The guide preview's playing player and viewer, on its way to the channel screen (spec CH-21). */
+/** A playing player and its viewer, on their way between the guide's preview and the channel screen (spec CH-21). */
 class LiveHandoff(val channelId: Int, val session: StreamSession, val controller: PlaybackController)
 
 /**
@@ -77,7 +77,13 @@ class LiveStatusStore(val api: VraimoApi, private val scope: CoroutineScope) {
     /** A handed-over player nobody has taken yet; stopped (and its viewer removed) after [PARK_MS]. */
     private var handoff: Pair<LiveHandoff, Job>? = null
 
-    /** The guide's preview hands its playing player to the channel screen it opens (CH-21). */
+    /**
+     * The channel the guide's preview plays again when it is shown again (set while it is hidden); the channel
+     * screen hands its player back to it when going back there (CH-21).
+     */
+    var previewReturn: Int? = null
+
+    /** The guide's preview hands its playing player to the channel screen it opens, or that screen back (CH-21). */
     fun handOff(value: LiveHandoff) {
         handoff?.let { (old, job) ->
             job.cancel()

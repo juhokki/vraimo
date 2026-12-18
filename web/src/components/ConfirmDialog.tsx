@@ -4,7 +4,7 @@ interface Props {
   title: string;
   children: ReactNode;
   confirmLabel: string;
-  onConfirm: () => Promise<void>;
+  onConfirm: () => Promise<void> | void;
   onClose: () => void;
   /** Style of the confirm button: destructive (default) or a regular primary action. */
   tone?: "danger" | "primary";

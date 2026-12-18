@@ -26,7 +26,7 @@ function loadConfig(): Config {
   if (!fs.existsSync(configPath)) {
     throw new Error(`Config file not found: ${configPath} (copy config.template.json to config.json)`);
   }
-  const raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const raw: unknown = JSON.parse(fs.readFileSync(configPath, "utf8"));
   const result = configSchema.safeParse(raw);
   if (!result.success) {
     throw new Error(`Invalid config in ${configPath}:\n${z.prettifyError(result.error)}`);

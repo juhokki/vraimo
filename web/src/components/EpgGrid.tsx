@@ -131,6 +131,8 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
       io.observe(el);
       return () => io.disconnect();
     },
+    // Observed again when more rows render or the channels change, so a sentinel already in view loads the next page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [limit, channels, scrollEl],
   );
 
@@ -182,7 +184,7 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
           onScroll={remember}
           // Focus left the cells: the preview's text shows the selection again (CH-20).
           onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onBrowse?.(null);
+            if (!e.currentTarget.contains(e.relatedTarget)) onBrowse?.(null);
           }}
         >
           <div className="epg-grid-inner" style={{ width: `calc(var(--epg-ch-w) + ${trackWidth}px)` }}>

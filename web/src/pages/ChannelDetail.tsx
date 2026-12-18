@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -10,7 +10,7 @@ import ScheduleForm from "../components/ScheduleForm";
 import TrackPrefsDialog, { type TrackChoice } from "../components/TrackPrefsDialog";
 import VideoPlayer, { canShowSubtitles, VideoLoading } from "../components/VideoPlayer";
 import { formatTime } from "../format";
-import { claimHandoff, claimParked, getMyLive, parkViewer, peekHandoff, setLeaveOnPageHide, setMyLive } from "../liveSession";
+import { claimHandoff, claimParked, getMyLive, handBackToPreview, parkViewer, peekHandoff, setLeaveOnPageHide, setMyLive } from "../liveSession";
 import { useLiveStatus, useOtherViewers } from "../liveStatus";
 import { programmeDefaults } from "../programme";
 import { useToast } from "../toast";
@@ -79,14 +79,21 @@ export default function ChannelDetail() {
     if (!session) return;
     setLive(session);
     setMyLive({ viewerId: session.sessionId, channelId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the page opens
   }, []);
 
-  // Leaving the page or switching channel: only this viewer leaves; others keep watching. It is parked, so the
-  // guide's preview (or this page's next channel) takes the stream over instead of restarting it (CHD-07).
-  useEffect(
+  // Leaving the page or switching channel: only this viewer leaves; others keep watching. Going back to the guide
+  // whose preview opened this channel hands it the viewer and the playing player (CH-21). Otherwise the viewer is
+  // parked, so the preview (or this page's next channel) takes the stream over instead of restarting it (CHD-07).
+  // A layout effect: its cleanup runs before the player's, which keeps a handed-over player playing.
+  useLayoutEffect(
     () => () => {
       const session = liveRef.current;
       if (!session) return;
+      if (handBackToPreview(channelId, session)) {
+        setMyLive(null);
+        return;
+      }
       previousViewer.current = session.sessionId;
       endLive();
       parkViewer(session.sessionId);
@@ -163,7 +170,7 @@ export default function ChannelDetail() {
     const rec = current?.recording;
     if (rec && rec.channelId === channelId) {
       toast(`Recording "${rec.title}" started — switched to the recording`);
-      navigate(`/recordings/${rec.recordingId}`);
+      void navigate(`/recordings/${rec.recordingId}`);
       return;
     }
     setStoppedByRecording(true);
@@ -188,10 +195,11 @@ export default function ChannelDetail() {
     if (!navState?.autoplay || !status.status || autoplayHandled.current === location.key) return;
     // StrictMode (dev) runs effects twice; without this guard one click would start two viewers.
     autoplayHandled.current = location.key;
-    navigate(location.pathname + location.search, { replace: true, state: { from: backTo } });
+    void navigate(location.pathname + location.search, { replace: true, state: { from: backTo } });
     // Already playing this channel (e.g. picked it again in search): keep the stream running.
     if (getMyLive()?.channelId === channelId) return;
     if (!status.status.recordingActive) void watchLive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the autoplay flag or the live status arrives
   }, [navState?.autoplay, status.status]);
 
   const s = status.status;

@@ -22,8 +22,8 @@ const val RECORDING_BLOCKS_LIVE = "Live TV is unavailable while a recording is i
 
 /**
  * The guide's preview (spec CH-17, CH-20, CH-21): the selected cell, and a small live player for its channel.
- * Opening the channel it plays hands its player and viewer to the channel screen, which plays on. Otherwise its
- * viewer is parked when the preview stops (leaving the guide, the app going to the background), so the next start
+ * Opening the channel it plays hands its player and viewer to the channel screen, which plays on, and going back
+ * hands them back. Otherwise its viewer is parked when the preview stops (leaving the guide, the app going to the background), so the next start
  * (the channel screen, or the preview again) takes the stream over instead of restarting it.
  */
 class GuidePreviewModel(private val container: AppContainer, private val api: VraimoApi, private val scope: CoroutineScope) {
@@ -59,7 +59,10 @@ class GuidePreviewModel(private val container: AppContainer, private val api: Vr
     /** False while the guide is in the background or left. */
     private var shown = true
 
-    private fun newController(): PlaybackController = PlaybackController(container.app, container.http, container.appScope).also { c ->
+    private fun newController(): PlaybackController =
+        PlaybackController(container.app, container.http, container.appScope).also(::watch)
+
+    private fun watch(c: PlaybackController) {
         c.onFatal = { _, reason -> if (c === controller) onFatal(reason) }
     }
 
@@ -155,9 +158,13 @@ class GuidePreviewModel(private val container: AppContainer, private val api: Vr
             playing.onFatal = null
             session = null
             controller = newController()
-            container.liveStatus(api).handOff(LiveHandoff(channelId, s, playing))
+            store.handOff(LiveHandoff(channelId, s, playing))
+            pause()
+            // Going back from the channel screen hands the player back here (CH-21).
+            store.previewReturn = channelId
+        } else {
+            pause()
         }
-        pause()
     }
 
     /** Stops the player and parks its viewer: the guide was left or went to the background (CH-21). */
@@ -171,14 +178,33 @@ class GuidePreviewModel(private val container: AppContainer, private val api: Vr
         session = null
     }
 
-    /** The guide is shown again: play the selection again, taking over the parked viewer. */
+    /**
+     * The guide is shown again: play on with the player the channel screen hands back (CH-21), or play the
+     * selection again, taking over the parked viewer.
+     */
     fun resume() {
         shown = true
-        if (selection != null && session == null && message == null) start()
+        store.previewReturn = null
+        val sel = selection ?: return
+        if (session != null || message != null) return
+        val back = store.claimHandoff(sel.channel.id)
+        if (back != null) adopt(back) else start()
+    }
+
+    private fun adopt(handoff: LiveHandoff) {
+        job?.cancel()
+        job = null
+        controller.release()
+        controller = handoff.controller
+        watch(controller)
+        session = handoff.session
+        starting = false
+        busy = null
     }
 
     fun release() {
         pause()
+        store.previewReturn = null
         controller.release()
     }
 }

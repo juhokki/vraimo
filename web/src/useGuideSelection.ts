@@ -32,7 +32,7 @@ export function useGuideSelection(page: string, from: string) {
   // When the preview plays that channel, its player goes along and plays on (CH-21).
   const open = (c: Channel) => {
     handOffPreview(c.id);
-    navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
+    void navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
   };
 
   // A programme on now or a "No programme" cell: the first choice selects it and starts the preview, the next

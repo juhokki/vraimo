@@ -41,6 +41,7 @@ export default function ChannelSearch({ variant }: Props) {
     if (!page) return;
     ensureLoaded();
     inputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the Search page opens
   }, [page]);
 
   // Dropdown closes on outside click.
@@ -72,14 +73,14 @@ export default function ChannelSearch({ variant }: Props) {
 
   function select(c: Channel) {
     reset();
-    navigate(`/channels/${c.id}`, { state: { autoplay: true } });
+    void navigate(`/channels/${c.id}`, { state: { autoplay: true } });
   }
 
   // Also with an empty query or no matches: the results page then says "No channels found".
   function showResults() {
     const q = query.trim();
     reset();
-    navigate(`/search/results?q=${encodeURIComponent(q)}`, { state: { fromSearch: true } });
+    void navigate(`/search/results?q=${encodeURIComponent(q)}`, { state: { fromSearch: true } });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {

@@ -58,7 +58,8 @@ export function claimParked(): string | undefined {
 
 /**
  * The guide preview's playing viewer (spec CH-21). Opening that channel hands it, and the player playing it, to the
- * channel page, which plays on instead of starting again. Not taken within a few seconds, it is removed.
+ * channel page, which plays on instead of starting again; going back to the guide hands them back to the preview.
+ * Not taken within a few seconds, it is removed.
  */
 let previewLive: { channelId: number; session: StreamSession } | null = null;
 let handoff: { channelId: number; session: StreamSession; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -69,13 +70,39 @@ export function setPreviewLive(channelId: number, session: StreamSession | null)
   else if (previewLive?.channelId === channelId) previewLive = null;
 }
 
+/** The guide page (path and query) whose preview handed [channelId] to the channel page, to hand it back to. */
+let previewReturn: { channelId: number; path: string } | null = null;
+const currentPath = () => window.location.pathname + window.location.search;
+
 /** Opening [channelId]: if the preview plays it, its viewer and player go to the channel page. */
 export function handOffPreview(channelId: number): void {
   const p = previewLive;
   if (!p || p.channelId !== channelId) return;
   previewLive = null;
+  previewReturn = { channelId, path: currentPath() };
+  startHandoff(channelId, p.session);
+}
+
+/**
+ * The channel page is left while playing [session]: when that goes back to the guide whose preview opened this
+ * channel (the address has already changed), the viewer and player go back to the preview. False otherwise.
+ */
+export function handBackToPreview(channelId: number, session: StreamSession): boolean {
+  const r = previewReturn;
+  if (!r || r.channelId !== channelId || r.path !== currentPath()) return false;
+  previewReturn = null;
+  startHandoff(channelId, session);
+  return true;
+}
+
+/** The preview is shown again: nothing is to be handed back to it any more. */
+export function clearPreviewReturn(): void {
+  previewReturn = null;
+}
+
+/** Offers [session] (and the player playing it) to the next page for [channelId]; removed if nobody takes it. */
+export function startHandoff(channelId: number, session: StreamSession): void {
   if (handoff) dropHandoff();
-  const { session } = p;
   const timer = setTimeout(() => {
     if (handoff?.session === session) dropHandoff();
   }, PARK_MS);
@@ -91,7 +118,7 @@ function dropHandoff() {
   void api.stopLive(id).catch(() => {});
 }
 
-/** Whether the viewer, or the player of the stream at [playlistUrl], is on its way to the channel page. */
+/** Whether the viewer, or the player of the stream at [playlistUrl], is on its way to another page. */
 export const isHandedOff = (viewerId: string) => handoff?.session.sessionId === viewerId;
 export const isStreamHandedOff = (playlistUrl: string) => handoff?.session.playlistUrl === playlistUrl;
 

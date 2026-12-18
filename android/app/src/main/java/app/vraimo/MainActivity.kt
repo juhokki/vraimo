@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import app.vraimo.ui.screens.ServerSetupScreen
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VraimoTheme
 import app.vraimo.ui.tv.TvShell
+import app.vraimo.ui.tv.dispatchHoldBackKey
 import kotlinx.coroutines.flow.map
 
 private sealed interface UrlState {
@@ -33,6 +35,11 @@ private sealed interface UrlState {
 }
 
 class MainActivity : ComponentActivity() {
+    // TV: holding Back opens the guide preview's channel (spec CH-20), when Back arrives as key events.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = dispatchHoldBackKey(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = dispatchHoldBackKey(event) || super.onKeyUp(keyCode, event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.dark(VColors.Bg.toArgb())

@@ -21,7 +21,7 @@ interface Props {
   audio?: { tracks: AudioTrack[]; selected: number };
   /** Offer the subtitle choice only when given. */
   subtitles?: { tracks: SubtitleTrack[]; selected: number | null };
-  onSave: (choice: TrackChoice) => Promise<void>;
+  onSave: (choice: TrackChoice) => Promise<void> | void;
   onClose: () => void;
 }
 

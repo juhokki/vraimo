@@ -50,7 +50,7 @@ router.get("/channels/:id/audio", (req, res) => {
 
 // Saved per channel: the audio every device starts with. Live TV carries every audio track and each player picks
 // its own, so changing it never restarts the stream; recordings keep every track.
-router.put("/channels/:id/audio", async (req, res) => {
+router.put("/channels/:id/audio", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const { index } = z.object({ index: z.number().int().min(0) }).parse(req.body);
   const track = channelAudio.get(id)?.tracks?.find((t) => t.index === index);
@@ -69,7 +69,7 @@ router.get("/channels/:id/subtitles", (req, res) => {
 
 // Saved per channel, so every device starts with it. The live stream carries every subtitle track and each
 // player shows the one chosen on its device, so changing it never restarts the stream for others.
-router.put("/channels/:id/subtitles", async (req, res) => {
+router.put("/channels/:id/subtitles", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const { index } = z.object({ index: z.number().int().min(0).nullable() }).parse(req.body);
   if (index === null) {
@@ -84,7 +84,7 @@ router.put("/channels/:id/subtitles", async (req, res) => {
 
 // Saves audio and subtitle preferences together (settings dialog, first-time prompt). Nothing restarts: players
 // switch by themselves.
-router.put("/channels/:id/tracks", async (req, res) => {
+router.put("/channels/:id/tracks", (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);
   const body = z
     .object({ audio: z.number().int().min(0).optional(), subtitles: z.number().int().min(0).nullable().optional() })

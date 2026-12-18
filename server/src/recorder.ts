@@ -24,6 +24,8 @@ const RESERVED_WIN_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 
 export function sanitizeName(input: string): string {
   let name = input
+    // Characters no file system allows in a name, including the control characters.
+    // eslint-disable-next-line no-control-regex
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
     .replace(/\s+/g, " ")
     .replace(/\.{2,}/g, ".")
@@ -200,7 +202,7 @@ export class RecordingSession {
     this.child = child;
     recLog(this.recording.id, "info", `ffmpeg started (pid ${child.pid ?? "?"}, retries so far ${this.retryCount})`);
 
-    child.stdout!.on("data", (chunk: Buffer) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       const gap = Date.now() - this.lastDataAt;
       this.lastDataAt = Date.now();
       this.bytesSinceReport += chunk.length;
@@ -215,8 +217,8 @@ export class RecordingSession {
         recordings.update(this.recording.id, { error: null });
       }
     });
-    child.stdout!.pipe(this.out, { end: false });
-    child.stderr!.on("data", (chunk: Buffer) => {
+    child.stdout.pipe(this.out, { end: false });
+    child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
       this.stderrTail = (this.stderrTail + text).slice(-2000);
       for (const line of text.split(/\r?\n/)) if (line.trim()) recLogFile(this.recording.id, `ffmpeg: ${line.trim()}`);

@@ -20,7 +20,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(400).json({ error: "Invalid request", details: z.flattenError(err) });
     return;
   }
-  if (err?.type === "entity.parse.failed") {
+  if ((err as { type?: unknown } | null)?.type === "entity.parse.failed") {
     res.status(400).json({ error: "Invalid JSON body" });
     return;
   }

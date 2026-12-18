@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { formatTime, progressPercent } from "../format";
-import { claimParked, isHandedOff, parkViewer, setLeaveOnPageHide, setPreviewLive } from "../liveSession";
+import {
+  claimHandoff,
+  claimParked,
+  clearPreviewReturn,
+  isHandedOff,
+  parkViewer,
+  setLeaveOnPageHide,
+  setPreviewLive,
+  startHandoff,
+} from "../liveSession";
 import { trackPick } from "../trackPick";
 import type { Channel, EpgProgramme, LiveInfo, StreamSession } from "../types";
 import { useApi } from "../useApi";
@@ -35,8 +44,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * The guide's preview (spec CH-20, CH-21): a small live player for the selected channel and the programme's
- * details. Opening the channel it plays hands its viewer and player to the channel page, which plays on. Otherwise
- * its viewer is parked when the selection changes or the guide goes, so the next start (another selection, or the
+ * details. Opening the channel it plays hands its viewer and player to the channel page, which plays on, and going
+ * back hands them back. Otherwise its viewer is parked when the selection changes or the guide goes, so the next start (another selection, or the
  * channel page) takes the stream over instead of restarting it.
  */
 export default function GuidePreview({ selection, browsing, retryKey, onFailedChange, onOpen }: Props) {
@@ -65,12 +74,43 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
     onFailedRef.current(text !== null);
   };
 
+  // Shown again: the channel page hands back only to the preview that opened it.
+  useEffect(clearPreviewReturn, []);
+
   useEffect(() => {
     if (channelId === null) return;
     let cancelled = false;
-    setSession(null);
     setBusy(null);
     fail(null);
+    // Back from the channel page: its viewer and playing player play on here (CH-21).
+    const back = claimHandoff(channelId);
+    // StrictMode (dev) runs this again at once: the next run takes the handed-back player again.
+    let fresh = true;
+    setTimeout(() => (fresh = false), 0);
+    const cleanup = () => {
+      cancelled = true;
+      setPreviewLive(channelId, null);
+      const viewer = viewerRef.current;
+      viewerRef.current = null;
+      if (back && fresh && viewer === back.sessionId) {
+        startHandoff(channelId, back);
+        return;
+      }
+      // Handed to the channel page, which plays on with it (CH-21).
+      if (viewer && !isHandedOff(viewer)) {
+        setLeaveOnPageHide(viewer, false);
+        parkViewer(viewer);
+      }
+    };
+    if (back) {
+      viewerRef.current = back.sessionId;
+      setLeaveOnPageHide(back.sessionId, true);
+      setSession(back);
+      setStarting(false);
+      setPreviewLive(channelId, back);
+      return cleanup;
+    }
+    setSession(null);
     setStarting(true);
     const takeover = takeoverRef.current;
     takeoverRef.current = false;
@@ -105,17 +145,8 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
         if (!cancelled) setStarting(false);
       }
     })();
-    return () => {
-      cancelled = true;
-      setPreviewLive(channelId, null);
-      const viewer = viewerRef.current;
-      viewerRef.current = null;
-      // Handed to the channel page, which plays on with it (CH-21).
-      if (viewer && !isHandedOff(viewer)) {
-        setLeaveOnPageHide(viewer, false);
-        parkViewer(viewer);
-      }
-    };
+    return cleanup;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- starts again only for a new channel, retry or restart
   }, [channelId, retryKey, restart]);
 
   // Nothing selected: nothing is failing.
@@ -203,7 +234,7 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
           confirmLabel="Take over"
           tone="primary"
           onClose={() => setBusy(null)}
-          onConfirm={async () => {
+          onConfirm={() => {
             setBusy(null);
             takeoverRef.current = true;
             setRestart((r) => r + 1);

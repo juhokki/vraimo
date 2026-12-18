@@ -177,9 +177,17 @@ class ChannelDetailViewModel(
     val epg = Resource(viewModelScope) { api.epg(channelId) }
     val audio = Resource(viewModelScope) { api.channelAudio(channelId) }
     val subtitles = Resource(viewModelScope) { api.channelSubtitles(channelId) }
-    /** This screen's player, or the guide preview's when it handed its playing one over (CH-21). */
-    var controller by mutableStateOf(PlaybackController(container.app, container.http, viewModelScope))
+    /** Opened from the guide's preview of this channel: its player and viewer play on here (CH-21, CHD-03). */
+    private val handoff = store.claimHandoff(channelId)
+
+    /**
+     * This screen's player, or the guide preview's when it handed its playing one over (CH-21). In the app's
+     * scope, as it may go back to the preview when this screen is left.
+     */
+    var controller by mutableStateOf(handoff?.controller ?: newController())
         private set
+
+    private fun newController() = PlaybackController(container.app, container.http, container.appScope)
 
     var live by mutableStateOf<StreamSession?>(null)
         private set
@@ -213,8 +221,11 @@ class ChannelDetailViewModel(
 
     init {
         controller.onFatal = ::onFatal
-        // Opened from the guide's preview of this channel: its player plays on here (CH-21, CHD-03).
-        store.claimHandoff(channelId)?.let(::adopt)
+        handoff?.let { h ->
+            live = h.session
+            store.myLive.value = MyLive(h.session.sessionId, channelId)
+            // The collectors below apply later track changes; the preview already plays the saved ones.
+        }
         // CHD-15: the player plays the channel's saved audio and subtitles; it switches at once when they change.
         viewModelScope.launch {
             subtitles.state.map { it.data?.let(::subtitlePick) }.distinctUntilChanged().collect { controller.setSubtitles(it) }
@@ -253,17 +264,6 @@ class ChannelDetailViewModel(
                 store.refresh()
             }
         }
-    }
-
-    /** Plays on with the guide preview's player and viewer instead of starting a new stream (CH-21). */
-    private fun adopt(handoff: LiveHandoff) {
-        val own = controller
-        controller = handoff.controller
-        controller.onFatal = ::onFatal
-        own.release()
-        live = handoff.session
-        store.myLive.value = MyLive(handoff.session.sessionId, channelId)
-        // The collectors above apply later changes; the preview already plays the saved tracks.
     }
 
     fun watchLive(takeover: Boolean = false) {
@@ -358,6 +358,23 @@ class ChannelDetailViewModel(
     private fun endLive() {
         live = null
         if (store.myLive.value?.channelId == channelId) store.myLive.value = null
+    }
+
+    /**
+     * Back: going back to the guide's preview of this channel hands it the playing player and viewer, so the video
+     * plays on there (CH-21, CHD-07); otherwise the live session ends as in [stopLive].
+     */
+    fun leave() {
+        val session = live
+        if (session == null || store.previewReturn != channelId || controller.reconnecting.value) {
+            stopLive()
+            return
+        }
+        val playing = controller
+        playing.onFatal = null
+        controller = newController().also { it.onFatal = ::onFatal }
+        endLive()
+        store.handOff(LiveHandoff(channelId, session, playing))
     }
 
     /** Ends the live session (screen left, app backgrounded or player closed on TV). */

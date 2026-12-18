@@ -148,6 +148,7 @@ fun EpgGrid(
     onOpen: (Channel) -> Unit,
     /** A programme that isn't on now was chosen: the programme dialog (CH-18). */
     onSelectProgramme: (Channel, EpgProgramme) -> Unit,
+    modifier: Modifier = Modifier,
     /** Attached to the first row's cell on now, so the caller can move focus into the guide. */
     firstRowFocus: FocusRequester? = null,
     /** TV browsing (CH-20): a cell got focus (null when focus left the cells), for the preview's text. */
@@ -156,7 +157,6 @@ fun EpgGrid(
     /** TV: Left on a row's first cell (the guide's left edge), e.g. back to the category list (CH-06). Without it
      *  focus would move on to whatever lies left, such as the header's back button. */
     onLeftEdge: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val tv = LocalIsTv.current
     val channelColumn = if (tv) 220.dp else 128.dp

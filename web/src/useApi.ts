@@ -24,6 +24,7 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[], pollMs?: n
     if (!pollMs) return;
     const id = setInterval(() => void reload(), pollMs);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller's dependencies, as with useEffect
   }, [reload, pollMs, ...deps]);
 
   return { data, error, loading, reload };

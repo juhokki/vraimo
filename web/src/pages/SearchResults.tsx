@@ -33,8 +33,8 @@ export default function SearchResults() {
 
   function back() {
     // Opened from search: return to that page. Otherwise (a link, or back from a channel) go to Channels.
-    if ((location.state as { fromSearch?: boolean } | null)?.fromSearch) navigate(-1);
-    else navigate("/channels");
+    if ((location.state as { fromSearch?: boolean } | null)?.fromSearch) void navigate(-1);
+    else void navigate("/channels");
   }
 
   return (

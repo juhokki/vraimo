@@ -18,6 +18,14 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
 
+    // Android Lint (./gradlew lint): any warning fails the build; the exceptions are in lint.xml.
+    lint {
+        lintConfig = file("lint.xml")
+        warningsAsErrors = true
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
+
     defaultConfig {
         applicationId = "app.vraimo"
         minSdk = 34

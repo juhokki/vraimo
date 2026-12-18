@@ -1,9 +1,13 @@
+// Media3's extractor, data source and load-policy APIs used here are marked unstable.
+@file:OptIn(UnstableApi::class)
+
 package app.vraimo.player
 
 import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -34,6 +38,8 @@ import app.vraimo.data.parseErrorBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +86,8 @@ fun <T> trackPick(tracks: List<T>, index: Int?, indexOf: (T) -> Int, languageOf:
 private const val BUFFER_FOR_PLAYBACK_MS = 1_000
 
 /** Why a stream failed; [explained] = the server gave a reason (4xx), so retrying won't help. */
-private data class Failure(val status: Int?, val message: String, val explained: Boolean)
+/** Why the stream failed: [message] ends playback; [cause] is shown while retrying (spec CHD-13). */
+private data class Failure(val status: Int?, val message: String, val explained: Boolean, val cause: String? = null)
 
 /**
  * A point on live TV's MPEG-TS stream (spec CHD-13): the stream ([id], from `X-Stream-Id`) and a time on its clock
@@ -131,8 +138,11 @@ private object NoRetry : DefaultLoadErrorHandlingPolicy() {
 class PlaybackController(
     context: Context,
     private val http: OkHttpClient,
-    private val scope: CoroutineScope,
+    parentScope: CoroutineScope,
 ) {
+    /** Its own work, ended by [release]: a player may outlive the screen that made it (spec CH-21). */
+    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+
     // Every subtitle track of the TS segments reaches the player (see MultiTrackHlsExtractorFactory).
     private val sourceFactory = HlsMediaSource.Factory(OkHttpDataSource.Factory(http))
         .setExtractorFactory(MultiTrackHlsExtractorFactory())
@@ -267,6 +277,7 @@ class PlaybackController(
                 // Playing again: later hiccups get the full set of attempts.
                 if (isPlaying) {
                     attempt = 0
+                    mediaRetried = false
                     _reconnecting.value = false
                 }
                 // Growing playlists look "live", so the player may jump to the newest segment; pull back once.
@@ -371,7 +382,7 @@ class PlaybackController(
         generation++
         src = url
         this.statusUrl = statusUrl
-        liveTs = Uri.parse(url).lastPathSegment?.endsWith(".ts") == true
+        liveTs = url.toUri().lastPathSegment?.endsWith(".ts") == true
         startPositionMs = startSeconds?.let { (it * 1000).toLong() }
         enforced = false
         mediaRetried = false
@@ -414,7 +425,7 @@ class PlaybackController(
         streamStart = null
         // The server sends from the kept keyframe before that frame (or, no longer kept, its latest keyframe).
         val target = resumeAt
-        val resumeUrl = if (target == null) url else Uri.parse(url).buildUpon()
+        val resumeUrl = if (target == null) url else url.toUri().buildUpon()
             .appendQueryParameter("stream", target.id)
             .appendQueryParameter("from", target.ms.toString())
             .build().toString()
@@ -503,6 +514,7 @@ class PlaybackController(
     fun release() {
         stop()
         player.release()
+        scope.cancel()
     }
 
     private fun handleError(error: PlaybackException) {
@@ -517,7 +529,8 @@ class PlaybackController(
                 return
             }
             error.errorCode in 4000..4999 && !mediaRetried -> {
-                // Like hls.recoverMediaError(): one retry for decoder trouble.
+                // Like hls.recoverMediaError(): reload in place once; failing again before playing is retried
+                // with backoff (recover), and playing again allows this again (CHD-13).
                 mediaRetried = true
                 showError("Stream error · Video decoding error")
                 reload()
@@ -555,7 +568,8 @@ class PlaybackController(
                 fail(gen, failure.status, failure.message)
                 return@launch
             }
-            showError("Stream error · ${if (failure.status != null) failure.message else "Network error"} · Reconnecting…")
+            val cause = failure.cause ?: if (failure.status != null) failure.message else "Network error"
+            showError("Stream error · $cause · Reconnecting…")
             _reconnecting.value = true
             delay(RETRY_DELAYS_MS[attempt++])
             recovering = false
@@ -580,9 +594,10 @@ class PlaybackController(
             try {
                 http.newCall(Request.Builder().url(url).build()).execute().use { res ->
                     when {
-                        // The stream is fine, but this device can't decode it: retrying won't help.
+                        // The stream is fine, but its data couldn't be decoded (often a glitch in the provider's
+                        // stream): retried like any hiccup; only when the retries run out is this the reason.
                         res.isSuccessful && error != null && error.errorCode in 4000..4999 ->
-                            Failure(null, "This device could not decode the video (${error.errorCodeName})", true)
+                            Failure(null, "This device could not decode the video", false, "Video decoding error")
                         res.isSuccessful -> Failure(null, CONNECTION_LOST, false)
                         else -> Failure(
                             res.code,

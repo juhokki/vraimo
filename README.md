@@ -15,6 +15,7 @@ IPTV player that runs on a Node.js server and serves multiple clients. The goal 
 cp config.template.json config.json   # then edit
 npm install
 npm run dev      # server on :8080, frontend dev server on :5173
+npm run lint     # ESLint for the server and the web client
 ```
 
 Production:
@@ -81,6 +82,7 @@ Build it with the Android SDK and a JDK 17+ (for example the one bundled with An
 cd android
 ./gradlew assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
 adb install app/build/outputs/apk/debug/app-debug.apk
+./gradlew lint               # Android Lint; any warning fails (exceptions in app/lint.xml)
 ```
 
 Or open the `android` folder in Android Studio. On first launch, enter the server address, e.g. `http://192.168.1.10:8080`. You can change it later under Settings.

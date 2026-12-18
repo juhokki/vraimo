@@ -1,4 +1,4 @@
-import Hls, { type FragmentLoaderConstructor, type FragmentLoaderContext, type LoaderCallbacks } from "hls.js";
+import Hls, { PlaylistLevelType, type FragmentLoaderConstructor, type FragmentLoaderContext, type LoaderCallbacks } from "hls.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DvbSubtitles } from "../dvbsub";
 import { isStreamHandedOff } from "../liveSession";
@@ -58,7 +58,7 @@ function subtitleLoader(subs: DvbSubtitles): FragmentLoaderConstructor {
         ...callbacks,
         onSuccess: (response, stats, ctx, details) => {
           const { frag } = ctx;
-          if (frag.type === "main" && typeof frag.sn === "number" && response.data instanceof ArrayBuffer) {
+          if (frag.type === PlaylistLevelType.MAIN && typeof frag.sn === "number" && response.data instanceof ArrayBuffer) {
             try {
               subs.fragmentLoaded(frag.sn, frag.cc, response.data);
             } catch (err) {
@@ -87,15 +87,22 @@ interface Failure {
   message: string;
   /** The server gave a reason (4xx): don't retry. Otherwise it was a hiccup worth retrying. */
   explained: boolean;
+  /** Shown while retrying, when not the server's message or "Network error" (spec CHD-13). */
+  cause?: string;
 }
 
 // Asks the server why a stream failed (e.g. 410 with "Stopped: a recording started"). Fetching the
 // playlist also keeps this viewer alive while reconnecting.
-async function describeFailure(src: string): Promise<Failure> {
+async function describeFailure(src: string, decoding: boolean): Promise<Failure> {
   try {
     const res = await fetch(src);
+    // The stream is fine but its data couldn't be decoded (often a glitch in the provider's stream): retried like
+    // any hiccup; only when the retries run out is this the reason.
+    if (res.ok && decoding) {
+      return { status: null, message: "This device could not decode the video", explained: false, cause: "Video decoding error" };
+    }
     if (res.ok) return { status: null, message: CONNECTION_LOST, explained: false };
-    const body = await res.json().catch(() => null);
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
     const message = body?.error ?? `Stream unavailable (${res.status})`;
     const explained = res.status >= 400 && res.status < 500 && res.status !== 429;
     return { status: res.status, message, explained };
@@ -173,14 +180,16 @@ function createMedia(src: string, startPosition: number | undefined, audio: Trac
   let disposed = false;
   let attempt = 0;
   let recovering = false;
+  // A decoding error was recovered in place since playback last ran; another one is retried with backoff.
+  let mediaRetried = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Unexplained errors (network trouble, playlist still fine) are retried with backoff while the last
   // frame stays on screen; a server reason, or running out of attempts, ends playback.
-  const recover = async (retry: () => void, stopLoading: () => void) => {
+  const recover = async (retry: () => void, stopLoading: () => void, decoding = false) => {
     if (disposed || recovering || media.sink.frozen()) return;
     recovering = true;
-    const failure = await describeFailure(src);
+    const failure = await describeFailure(src, decoding);
     if (disposed) return;
     if (failure.explained || attempt >= RETRY_DELAYS_MS.length) {
       recovering = false;
@@ -191,7 +200,8 @@ function createMedia(src: string, startPosition: number | undefined, audio: Trac
       fatal(failure.status, failure.message);
       return;
     }
-    media.sink.showError(`Stream error · ${failure.status !== null ? failure.message : "Network error"} · Reconnecting…`);
+    const cause = failure.cause ?? (failure.status !== null ? failure.message : "Network error");
+    media.sink.showError(`Stream error · ${cause} · Reconnecting…`);
     setReconnecting(true);
     retryTimer = setTimeout(() => {
       recovering = false;
@@ -201,6 +211,7 @@ function createMedia(src: string, startPosition: number | undefined, audio: Trac
   // Playing again: hide the overlay, and later hiccups get the full set of attempts.
   const onPlaying = () => {
     attempt = 0;
+    mediaRetried = false;
     setReconnecting(false);
     setWaiting(false);
   };
@@ -246,7 +257,7 @@ function createMedia(src: string, startPosition: number | undefined, audio: Trac
       if (startPosition !== undefined) video.currentTime = startPosition;
       void autoplay();
     };
-    const onError = () => void recover(load, () => {});
+    const onError = () => void recover(load, () => {}, video.error?.code === MediaError.MEDIA_ERR_DECODE);
     video.addEventListener("loadedmetadata", onLoaded);
     video.addEventListener("error", onError);
     load();
@@ -272,13 +283,23 @@ function createMedia(src: string, startPosition: number | undefined, audio: Trac
   const hls = new Hls({ startPosition: startPosition ?? -1, fLoader: subtitleLoader(subs) });
   media.hls = hls;
   hls.on(Hls.Events.INIT_PTS_FOUND, (_e, data) => {
-    if (data.id === "main") subs.initPts(data.frag.cc, data.initPTS, data.timescale);
+    if (data.id === PlaylistLevelType.MAIN) subs.initPts(data.frag.cc, data.initPTS, data.timescale);
   });
   hls.on(Hls.Events.ERROR, (_e, data) => {
     if (!data.fatal) return;
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-      media.sink.showError("Stream error · Video decoding error");
-      hls.recoverMediaError();
+      // Recovered in place once; failing again before playing is retried with backoff (CHD-13).
+      if (!mediaRetried) {
+        mediaRetried = true;
+        media.sink.showError("Stream error · Video decoding error");
+        hls.recoverMediaError();
+      } else {
+        void recover(
+          () => hls.recoverMediaError(),
+          () => hls.stopLoad(),
+          true,
+        );
+      }
       return;
     }
     void recover(
@@ -438,14 +459,19 @@ export default function VideoPlayer({
   }, [src, startPosition]);
 
   // A new audio choice switches the rendition without reloading.
+  // Keyed by the choice's fields: the parent passes a new object on every render.
+  const audioKey = `${audio?.language}|${audio?.ordinal}`;
   useEffect(() => {
     mediaRef.current?.applyAudio?.(audio);
-  }, [audio?.language, audio?.ordinal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- audio is read when its fields change (audioKey)
+  }, [audioKey]);
 
   // A new subtitle choice switches what is drawn without reloading.
+  const subtitlesKey = subtitles ? `${subtitles.language}|${subtitles.ordinal}` : null;
   useEffect(() => {
     mediaRef.current?.subs?.setPick(subtitles ?? null);
-  }, [subtitles?.language, subtitles?.ordinal, !subtitles]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subtitles is read when its fields change (subtitlesKey)
+  }, [subtitlesKey]);
 
   // Frozen: keep the picture but stop fetching and playing.
   useEffect(() => {

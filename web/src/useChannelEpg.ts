@@ -12,11 +12,9 @@ export function useChannelEpg(channels: Channel[]) {
   const [epg, setEpg] = useState<Record<number, EpgProgramme[]>>({});
   const [loading, setLoading] = useState(false);
   const loadedAt = useRef(new Map<number, number>());
-  // Bumped for every new list, so batches still queued for an old list are dropped.
-  const generation = useRef(0);
-
   useEffect(() => {
-    const gen = generation.current;
+    // Set when the list changes or the page goes, so batches still queued for the old list are dropped.
+    let stale = false;
     const ids = channels.map((c) => c.id);
 
     async function load(wanted: number[], first: boolean) {
@@ -24,7 +22,7 @@ export function useChannelEpg(channels: Channel[]) {
       const due = wanted.filter((id) => (loadedAt.current.get(id) ?? 0) <= cutoff);
       if (first) setLoading(due.length > 0);
       for (let i = 0; i < due.length; i += BATCH) {
-        if (generation.current !== gen) return;
+        if (stale) return;
         const chunk = due.slice(i, i + BATCH);
         try {
           const result = await api.epgBatch(chunk);
@@ -39,7 +37,7 @@ export function useChannelEpg(channels: Channel[]) {
           // Not marked as loaded: asked again on the next refresh check.
         }
         // The first batch covers the visible rows.
-        if (first && i === 0 && generation.current === gen) setLoading(false);
+        if (first && i === 0 && !stale) setLoading(false);
       }
     }
 
@@ -47,7 +45,7 @@ export function useChannelEpg(channels: Channel[]) {
     const timer = setInterval(() => void load(ids, false), CHECK_MS);
     return () => {
       clearInterval(timer);
-      generation.current++;
+      stale = true;
       setLoading(false);
     };
   }, [channels]);

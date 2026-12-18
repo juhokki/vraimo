@@ -58,7 +58,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (init?.body) headers["Content-Type"] = "application/json";
   const res = await fetch(url, { ...init, headers });
   if (!res.ok) {
-    const body = await res.json().catch(() => null);
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new ApiError(res.status, body?.error ?? `Request failed (${res.status})`, body);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);

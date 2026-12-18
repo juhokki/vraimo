@@ -81,9 +81,9 @@ function run(cmd: string, args: string[], onLine?: (line: string) => void): Prom
     if (current) current.child = child;
     let stdout = "";
     let stderr = "";
-    if (onLine) readline.createInterface({ input: child.stdout! }).on("line", onLine);
-    else child.stdout!.on("data", (c: Buffer) => (stdout += c.toString()));
-    child.stderr!.on("data", (c: Buffer) => (stderr = (stderr + c.toString()).slice(-1000)));
+    if (onLine) readline.createInterface({ input: child.stdout }).on("line", onLine);
+    else child.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on("data", (c: Buffer) => (stderr = (stderr + c.toString()).slice(-1000)));
     child.on("error", reject);
     child.on("close", (code) => {
       if (current?.cancelled) reject(new Error("cancelled"));

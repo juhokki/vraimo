@@ -213,8 +213,10 @@ Categories and a programme guide for the channels in the selected category.
     navigation is unchanged; OK on the selected cell opens the channel.
   - **Holding Back (TV).** While the preview plays (also beside the category list, CH-06), holding the
     remote's Back button (a long press) opens the preview's channel, as choosing the selected cell does, so
-    playback carries on full screen ([CH-21](#3-channels-page)). A short press of Back works as before. With
-    nothing playing in the preview, holding Back works as a short press.
+    playback carries on full screen ([CH-21](#3-channels-page)). This works wherever focus is (a guide cell,
+    the category list, the menu), and however the system delivers Back (as a key press or as a back
+    gesture). A short press of Back works as before. With nothing playing in the preview, holding Back works
+    as a short press.
   - **Browsing.** When guide cells are reached by focus (the D-pad on TV, the keyboard on the web; not
     touch or mouse), the preview's text follows the focused cell: its channel, programme, time range,
     progress bar (only for a programme on now) and description, or "No programme". This applies to any cell,
@@ -230,6 +232,10 @@ Categories and a programme guide for the channels in the selected category.
   a new `POST /api/live/:channelId`. The channel page then counts as playing that channel (no autoplay start,
   [CHD-03](#4-channel-page)) and applies its saved audio and subtitles to the player it took over. A handed-over
   player the channel page doesn't take within a few seconds is stopped and its viewer removed.
+  Going back works the same way: when Back on the channel page returns to the guide whose preview opened
+  that channel, the playing player and viewer go back to the preview, which plays on without pausing or a
+  new start. If the channel page isn't playing (paused, failed), or the guide's selection is another channel,
+  the channel page parks its viewer as usual (CHD-07) and the preview starts again.
   Otherwise, leaving the guide (opening another channel, another page, or the app going to the background)
   stops the preview player and parks its viewer ([server rules](#live-tv)), so the next start takes the
   stream over instead of restarting it. Coming back keeps the selection and starts the preview again, taking
@@ -283,9 +289,11 @@ whole screen with the video, immersive and in landscape on phones.
 - [ ] **CHD-06 Live TV unavailable.** Show other start failures, including 409 with code `recording`, in a
   "Live TV unavailable" dialog with the server's message. Offer "Try again" unless a recording is running
   on any channel.
-- [ ] **CHD-07 Leaving.** Leaving the page parks this client's viewer ([server rules](#live-tv)): it is
-  removed (`DELETE /api/live/:sessionId`) a few seconds later unless the next page takes it over, so going
-  back to the guide's preview ([CH-21](#3-channels-page)) doesn't restart the stream. Switching channel
+- [ ] **CHD-07 Leaving.** Going back to the guide's preview of this channel hands the playing player and
+  viewer back to it ([CH-21](#3-channels-page)), so the video carries on without pausing. Otherwise, leaving
+  the page parks this client's viewer ([server rules](#live-tv)): it is removed
+  (`DELETE /api/live/:sessionId`) a few seconds later unless the next page takes it over, so the next start
+  doesn't restart the stream. Switching channel
   replaces the viewer. Only this client's viewer leaves; other devices keep watching.
 - [ ] **CHD-08 Other viewers.** While playing, if other devices watch the same channel, show "Also watched
   on N other device(s)" in the top bar of the controls.
@@ -321,6 +329,11 @@ whole screen with the video, immersive and in landscape on phones.
     15 seconds (about 30 seconds in all), asking the server again before each try. When playback runs
     again, hide the indicator and allow the full set of retries for the next hiccup. When the retries run
     out, playback has ended with "Connection to the stream was lost".
+  - **A decoding error** (the player can't decode the data it got, e.g. after a glitch in the provider's
+    stream): the player first recovers by itself, reloading the stream in place. If decoding fails again
+    before playback runs again, it's a hiccup as above, retried after 1, 2, 4, 8 and 15 seconds; when those
+    retries run out, playback has ended with "This device could not decode the video". Once playback runs
+    again, the next decoding error gets the same chances again: it never ends playback at once.
   - **Continue where it stopped** (clients playing `streamUrl`). Reconnecting, a new `streamUrl` response
     starts at the latest keyframe, usually before the last frame shown. Before reconnecting, note that frame
     on the stream's clock (the response's `X-Stream-Time` plus the player's position, with its
@@ -334,7 +347,7 @@ whole screen with the video, immersive and in landscape on phones.
     the guide's preview) show a short message in a small dark pill centred just below the loading indicator
     for 3 seconds whenever the stream errors and the player carries on: "Stream error · ‹cause› ·
     Reconnecting…" before each retry above (‹cause› is the server's message for a 5xx or 429 answer,
-    otherwise "Network error"), and "Stream error · Video decoding error" when the player recovers from a
+    "Video decoding error" for a decoding error, otherwise "Network error"), and "Stream error · Video decoding error" when the player recovers from a
     decoding error by itself. A newer message replaces the shown one and starts its 3 seconds again. It
     doesn't block the controls and isn't shown once playback has ended (the notice below takes over).
   - **When playback has ended,** leave this viewer (`DELETE /api/live/:sessionId`) and show a notice over the

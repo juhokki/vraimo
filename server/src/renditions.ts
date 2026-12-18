@@ -168,7 +168,7 @@ export function probeMedia(file: string): Promise<ProbedMedia> {
     child.on("error", reject);
     child.on("close", (code) => {
       if (code !== 0) return reject(new Error(err.trim() || `ffprobe exited with code ${code}`));
-      const streams: FfprobeStream[] = JSON.parse(out).streams ?? [];
+      const streams = (JSON.parse(out) as { streams?: FfprobeStream[] }).streams ?? [];
       const lang = (s: FfprobeStream) => (s.tags?.language && /^[a-z]{2,3}$/i.test(s.tags.language) ? s.tags.language.toLowerCase() : null);
       const flags = (s: FfprobeStream) => Object.entries(s.disposition ?? {}).filter(([k, v]) => v && DISPOSITIONS[k]).map(([k]) => DISPOSITIONS[k]);
       const v = streams.find((s) => s.codec_type === "video");
