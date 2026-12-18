@@ -22,15 +22,18 @@ const val RECORDING_BLOCKS_LIVE = "Live TV is unavailable while a recording is i
 
 /**
  * The guide's preview (spec CH-17, CH-20, CH-21): the selected cell, and a small live player for its channel.
- * Its viewer is parked when the preview stops (leaving the guide, the app going to the background), so the next
- * start (the channel screen, or the preview again) takes the stream over instead of restarting it.
+ * Opening the channel it plays hands its player and viewer to the channel screen, which plays on. Otherwise its
+ * viewer is parked when the preview stops (leaving the guide, the app going to the background), so the next start
+ * (the channel screen, or the preview again) takes the stream over instead of restarting it.
  */
-class GuidePreviewModel(container: AppContainer, private val api: VraimoApi, private val scope: CoroutineScope) {
+class GuidePreviewModel(private val container: AppContainer, private val api: VraimoApi, private val scope: CoroutineScope) {
     /** A programme on now, or a "No programme" cell (programme = null). */
     data class Selection(val channel: Channel, val programme: EpgProgramme?)
 
     private val store = container.liveStatus(api)
-    val controller = PlaybackController(container.app, container.http, scope)
+    /** A new player after handing this one to the channel screen (CH-21). In the app's scope, as it may outlive the guide. */
+    var controller: PlaybackController by mutableStateOf(newController())
+        private set
 
     var selection by mutableStateOf<Selection?>(null)
         private set
@@ -49,21 +52,26 @@ class GuidePreviewModel(container: AppContainer, private val api: VraimoApi, pri
     /** Another device watches another channel: ask before taking over (CHD-05). */
     var busy by mutableStateOf<LiveInfo?>(null)
 
+    /** The preview is playing its selection (not starting, not failed). */
+    val playing: Boolean get() = session != null && message == null
+
     private var job: Job? = null
     /** False while the guide is in the background or left. */
     private var shown = true
 
-    init {
-        controller.onFatal = { _, reason ->
-            if (reason == AUDIO_CHANGED) {
-                start()
-            } else {
-                // Playback has ended: this viewer leaves now (it may still be counted after a lost connection).
-                session?.let { s -> scope.launch { runCatching { api.stopLive(s.sessionId) } } }
-                session = null
-                controller.stop()
-                message = "Live TV stopped · $reason"
-            }
+    private fun newController(): PlaybackController = PlaybackController(container.app, container.http, container.appScope).also { c ->
+        c.onFatal = { _, reason -> if (c === controller) onFatal(reason) }
+    }
+
+    private fun onFatal(reason: String) {
+        if (reason == AUDIO_CHANGED) {
+            start()
+        } else {
+            // Playback has ended: this viewer leaves now (it may still be counted after a lost connection).
+            session?.let { s -> scope.launch { runCatching { api.stopLive(s.sessionId) } } }
+            session = null
+            controller.stop()
+            message = "Live TV stopped · $reason"
         }
     }
 
@@ -132,6 +140,24 @@ class GuidePreviewModel(container: AppContainer, private val api: VraimoApi, pri
                 store.refresh()
             }
         }
+    }
+
+    /**
+     * Opening [channelId]: when the preview plays it, its player and viewer go to the channel screen, which plays
+     * on without restarting (CH-21). Otherwise the preview stops and parks its viewer, as when the guide is left.
+     */
+    fun open(channelId: Int) {
+        val s = session
+        if (s != null && !starting && message == null && selection?.channel?.id == channelId) {
+            job?.cancel()
+            job = null
+            val playing = controller
+            playing.onFatal = null
+            session = null
+            controller = newController()
+            container.liveStatus(api).handOff(LiveHandoff(channelId, s, playing))
+        }
+        pause()
     }
 
     /** Stops the player and parks its viewer: the guide was left or went to the background (CH-21). */

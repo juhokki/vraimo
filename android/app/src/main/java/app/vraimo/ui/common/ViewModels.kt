@@ -177,7 +177,9 @@ class ChannelDetailViewModel(
     val epg = Resource(viewModelScope) { api.epg(channelId) }
     val audio = Resource(viewModelScope) { api.channelAudio(channelId) }
     val subtitles = Resource(viewModelScope) { api.channelSubtitles(channelId) }
-    val controller = PlaybackController(container.app, container.http, viewModelScope)
+    /** This screen's player, or the guide preview's when it handed its playing one over (CH-21). */
+    var controller by mutableStateOf(PlaybackController(container.app, container.http, viewModelScope))
+        private set
 
     var live by mutableStateOf<StreamSession?>(null)
         private set
@@ -210,30 +212,9 @@ class ChannelDetailViewModel(
     private var lastViewerId: String? = null
 
     init {
-        controller.onFatal = { _, message ->
-            val session = live
-            session?.let { lastViewerId = it.sessionId }
-            endLive()
-            when (message) {
-                // Someone changed the channel's audio and the server restarted the stream: rejoin silently.
-                AUDIO_CHANGED -> {
-                    audio.refresh()
-                    subtitles.refresh()
-                    watchLive()
-                }
-                RECORDING_STARTED -> {
-                    controller.stop()
-                    followRecording()
-                }
-                else -> {
-                    // A notice over the last frame instead of a dialog. This viewer leaves the server (it
-                    // may still be counted after a lost connection); "Try again" starts a new one.
-                    streamFailure = message
-                    session?.let { container.appScope.launch { runCatching { api.stopLive(it.sessionId) } } }
-                    store.refresh()
-                }
-            }
-        }
+        controller.onFatal = ::onFatal
+        // Opened from the guide's preview of this channel: its player plays on here (CH-21, CHD-03).
+        store.claimHandoff(channelId)?.let(::adopt)
         // CHD-15: the player plays the channel's saved audio and subtitles; it switches at once when they change.
         viewModelScope.launch {
             subtitles.state.map { it.data?.let(::subtitlePick) }.distinctUntilChanged().collect { controller.setSubtitles(it) }
@@ -247,6 +228,42 @@ class ChannelDetailViewModel(
                 if (!active) stoppedByRecording = false
             }
         }
+    }
+
+    private fun onFatal(@Suppress("UNUSED_PARAMETER") status: Int?, message: String) {
+        val session = live
+        session?.let { lastViewerId = it.sessionId }
+        endLive()
+        when (message) {
+            // Someone changed the channel's audio and the server restarted the stream: rejoin silently.
+            AUDIO_CHANGED -> {
+                audio.refresh()
+                subtitles.refresh()
+                watchLive()
+            }
+            RECORDING_STARTED -> {
+                controller.stop()
+                followRecording()
+            }
+            else -> {
+                // A notice over the last frame instead of a dialog. This viewer leaves the server (it
+                // may still be counted after a lost connection); "Try again" starts a new one.
+                streamFailure = message
+                session?.let { container.appScope.launch { runCatching { api.stopLive(it.sessionId) } } }
+                store.refresh()
+            }
+        }
+    }
+
+    /** Plays on with the guide preview's player and viewer instead of starting a new stream (CH-21). */
+    private fun adopt(handoff: LiveHandoff) {
+        val own = controller
+        controller = handoff.controller
+        controller.onFatal = ::onFatal
+        own.release()
+        live = handoff.session
+        store.myLive.value = MyLive(handoff.session.sessionId, channelId)
+        // The collectors above apply later changes; the preview already plays the saved tracks.
     }
 
     fun watchLive(takeover: Boolean = false) {

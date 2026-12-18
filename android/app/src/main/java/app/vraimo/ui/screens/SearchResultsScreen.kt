@@ -45,6 +45,7 @@ import app.vraimo.ui.components.PageTitle
 import app.vraimo.ui.components.ProgrammeDialog
 import app.vraimo.ui.components.leftExits
 import app.vraimo.ui.components.requestFocusWhenReady
+import app.vraimo.ui.tv.HoldBack
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VIcons
@@ -66,11 +67,14 @@ class SearchResultsViewModel(container: AppContainer, api: VraimoApi, query: Str
 @Composable
 fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) -> Unit) {
     val vm = vraimoViewModel(key = "search:$query") { container, api -> SearchResultsViewModel(container, api, query) }
-    // The preview stops (and parks its viewer) first, so the channel screen takes its stream over (CH-21).
+    // The preview hands its player to the channel screen when it plays that channel; otherwise it stops and
+    // parks its viewer, so the channel screen takes the stream over (CH-21).
     val openChannel = { id: Int ->
-        vm.preview.pause()
+        vm.preview.open(id)
         onOpenChannel(id)
     }
+    // TV: holding Back opens the channel the preview plays (CH-20), which plays on full screen (CH-21).
+    HoldBack(vm.preview.playing) { vm.preview.selection?.let { openChannel(it.channel.id) } }
     val channels by vm.channels.state.collectAsStateWithLifecycle()
     val epg by vm.epg.data.collectAsStateWithLifecycle()
     val epgLoading by vm.epg.loading.collectAsStateWithLifecycle()

@@ -43,6 +43,7 @@ import app.vraimo.data.ChannelRef
 import app.vraimo.player.FullscreenEffect
 import app.vraimo.player.PlayerSurface
 import app.vraimo.ui.HideChrome
+import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.common.ChannelDetailViewModel
 import app.vraimo.ui.common.vraimoViewModel
 import app.vraimo.ui.components.AutoFocus
@@ -134,6 +135,7 @@ fun ChannelDetailScreen(
 
     // The channel page is only the full-screen player (spec CHD-01): no app chrome, immersive on phones.
     HideChrome(true)
+    val chromeHidden = LocalChromeHidden.current.value
     val awaitingAutoplay = autoplay && !vm.autoplayHandled
     // Set by Back: stay black while the screen animates away, so stopping the stream doesn't flash anything.
     var leaving by remember { mutableStateOf(false) }
@@ -184,8 +186,12 @@ fun ChannelDetailScreen(
         when {
             leaving -> Unit
             playing || paused || failure != null -> {
-                // The loading indicator (PC-08) also covers restarting after a pause (CHD-19).
-                PlayerSurface(vm.controller, Modifier.fillMaxSize(), loading = paused && (vm.resuming || vm.startingLive), errorMessages = true)
+                // The loading indicator (PC-08) also covers restarting after a pause (CHD-19). A player handed over by
+                // the guide's preview (CH-21) is playing from the first frame: it waits until the page is full screen,
+                // as on TV that moves the page out of the drawer, and a video surface moved with it keeps its old size.
+                if (chromeHidden) {
+                    PlayerSurface(vm.controller, Modifier.fillMaxSize(), loading = paused && (vm.resuming || vm.startingLive), errorMessages = true)
+                }
                 if (failure != null) {
                     StreamFailureNotice(
                         message = failure,

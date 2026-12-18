@@ -211,6 +211,10 @@ Categories and a programme guide for the channels in the selected category.
     ([CH-17](#3-channels-page)). The player doesn't react while it shows a failure. On the web both show a
     pointer cursor and the title is a keyboard-focusable button. On TV they aren't focusable, so D-pad
     navigation is unchanged; OK on the selected cell opens the channel.
+  - **Holding Back (TV).** While the preview plays (also beside the category list, CH-06), holding the
+    remote's Back button (a long press) opens the preview's channel, as choosing the selected cell does, so
+    playback carries on full screen ([CH-21](#3-channels-page)). A short press of Back works as before. With
+    nothing playing in the preview, holding Back works as a short press.
   - **Browsing.** When guide cells are reached by focus (the D-pad on TV, the keyboard on the web; not
     touch or mouse), the preview's text follows the focused cell: its channel, programme, time range,
     progress bar (only for a programme on now) and description, or "No programme". This applies to any cell,
@@ -220,10 +224,16 @@ Categories and a programme guide for the channels in the selected category.
     again.
   - Opening another category keeps the selection and the preview playing; the selected cell is marked in
     the new category's guide when that channel is in it.
-- [ ] **CH-21 Keeping the preview.** Leaving the guide (opening a channel, another page, or the app going
-  to the background) stops the preview player and parks its viewer ([server rules](#live-tv)), so opening
-  the selected channel full screen continues the same stream without restarting it. Coming back keeps the
-  selection and starts the preview again, taking over the parked viewer.
+- [ ] **CH-21 Keeping the preview.** Opening the channel the preview is playing (by any of the ways in
+  [CH-17](#3-channels-page) and [CH-20](#3-channels-page)) hands the playing player and its viewer to the
+  [channel page](#4-channel-page): the video carries on where it is, without pausing, a loading indicator or
+  a new `POST /api/live/:channelId`. The channel page then counts as playing that channel (no autoplay start,
+  [CHD-03](#4-channel-page)) and applies its saved audio and subtitles to the player it took over. A handed-over
+  player the channel page doesn't take within a few seconds is stopped and its viewer removed.
+  Otherwise, leaving the guide (opening another channel, another page, or the app going to the background)
+  stops the preview player and parks its viewer ([server rules](#live-tv)), so the next start takes the
+  stream over instead of restarting it. Coming back keeps the selection and starts the preview again, taking
+  over the parked viewer.
 
 ## 4. Channel page
 
@@ -255,7 +265,8 @@ whole screen with the video, immersive and in landscape on phones.
   badge and the title of the programme on now. Play starts live TV. The controls' actions stay available.
 - [ ] **CHD-03 Autoplay.** When the page is opened from the guide, from search or from the live banner,
   start live TV automatically once the live status is known, unless a recording is running.
-  - Don't restart if this client is already playing this channel.
+  - Don't restart if this client is already playing this channel, including a player handed over by the
+    guide's preview ([CH-21](#3-channels-page)), which keeps playing.
   - Don't autoplay again when the page is reloaded or reached with back or forward navigation.
 - [ ] **CHD-04 Starting live TV.** Send `POST /api/live/:channelId`. If this client already has a viewer id
   (playing before, switching channel, or a parked viewer from the guide's preview), pass it as `replaces`, so the client never counts as "another

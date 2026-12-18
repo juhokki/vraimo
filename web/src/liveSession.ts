@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
+import type { StreamSession } from "./types";
 
 /** The live stream this browser tab is playing, if any (viewerId = the sessionId from startLive). */
 export interface MyLive {
@@ -53,6 +54,62 @@ export function claimParked(): string | undefined {
   const { viewerId } = parked;
   parked = null;
   return viewerId;
+}
+
+/**
+ * The guide preview's playing viewer (spec CH-21). Opening that channel hands it, and the player playing it, to the
+ * channel page, which plays on instead of starting again. Not taken within a few seconds, it is removed.
+ */
+let previewLive: { channelId: number; session: StreamSession } | null = null;
+let handoff: { channelId: number; session: StreamSession; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** The preview plays [session] for [channelId] (null: it plays nothing). */
+export function setPreviewLive(channelId: number, session: StreamSession | null): void {
+  if (session) previewLive = { channelId, session };
+  else if (previewLive?.channelId === channelId) previewLive = null;
+}
+
+/** Opening [channelId]: if the preview plays it, its viewer and player go to the channel page. */
+export function handOffPreview(channelId: number): void {
+  const p = previewLive;
+  if (!p || p.channelId !== channelId) return;
+  previewLive = null;
+  if (handoff) dropHandoff();
+  const { session } = p;
+  const timer = setTimeout(() => {
+    if (handoff?.session === session) dropHandoff();
+  }, PARK_MS);
+  handoff = { channelId, session, timer };
+}
+
+function dropHandoff() {
+  if (!handoff) return;
+  clearTimeout(handoff.timer);
+  const id = handoff.session.sessionId;
+  handoff = null;
+  setLeaveOnPageHide(id, false);
+  void api.stopLive(id).catch(() => {});
+}
+
+/** Whether the viewer, or the player of the stream at [playlistUrl], is on its way to the channel page. */
+export const isHandedOff = (viewerId: string) => handoff?.session.sessionId === viewerId;
+export const isStreamHandedOff = (playlistUrl: string) => handoff?.session.playlistUrl === playlistUrl;
+
+/** The handed-over viewer if it plays [channelId], without taking it. */
+export const peekHandoff = (channelId: number): StreamSession | null =>
+  handoff?.channelId === channelId ? handoff.session : null;
+
+/** Takes the handed-over viewer when it plays [channelId]; one for another channel is parked instead. */
+export function claimHandoff(channelId: number): StreamSession | null {
+  if (!handoff) return null;
+  clearTimeout(handoff.timer);
+  const { session } = handoff;
+  const mine = handoff.channelId === channelId;
+  handoff = null;
+  if (mine) return session;
+  setLeaveOnPageHide(session.sessionId, false);
+  parkViewer(session.sessionId);
+  return null;
 }
 
 /**

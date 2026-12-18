@@ -9,7 +9,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.vraimo.AppContainer
 import app.vraimo.VraimoApp
 import app.vraimo.data.LiveStatus
+import app.vraimo.data.StreamSession
 import app.vraimo.data.VraimoApi
+import app.vraimo.player.PlaybackController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,6 +27,9 @@ private const val PARK_MS = 3_000L
 
 /** The live stream this device is playing (viewerId = sessionId from startLive). */
 data class MyLive(val viewerId: String, val channelId: Int)
+
+/** The guide preview's playing player and viewer, on its way to the channel screen (spec CH-21). */
+class LiveHandoff(val channelId: Int, val session: StreamSession, val controller: PlaybackController)
 
 /**
  * Who is recording and who is watching live TV, shared by every screen (spec APP-03).
@@ -67,6 +72,39 @@ class LiveStatusStore(val api: VraimoApi, private val scope: CoroutineScope) {
             parked = null
             runCatching { api.stopLive(viewerId) }
         }
+    }
+
+    /** A handed-over player nobody has taken yet; stopped (and its viewer removed) after [PARK_MS]. */
+    private var handoff: Pair<LiveHandoff, Job>? = null
+
+    /** The guide's preview hands its playing player to the channel screen it opens (CH-21). */
+    fun handOff(value: LiveHandoff) {
+        handoff?.let { (old, job) ->
+            job.cancel()
+            drop(old)
+        }
+        handoff = value to scope.launch {
+            delay(PARK_MS)
+            handoff = null
+            drop(value)
+        }
+    }
+
+    /** Takes the handed-over player when it plays [channelId]; one for another channel is let go. */
+    fun claimHandoff(channelId: Int): LiveHandoff? {
+        val (value, job) = handoff ?: return null
+        job.cancel()
+        handoff = null
+        if (value.channelId == channelId) return value
+        // Its viewer is parked, so the next start still replaces it instead of counting as another device.
+        value.controller.release()
+        park(value.session.sessionId)
+        return null
+    }
+
+    private fun drop(value: LiveHandoff) {
+        value.controller.release()
+        scope.launch { runCatching { api.stopLive(value.session.sessionId) } }
     }
 
     /** Takes the parked viewer, if any, to pass as `replaces`. */

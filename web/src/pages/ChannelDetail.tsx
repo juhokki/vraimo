@@ -10,7 +10,7 @@ import ScheduleForm from "../components/ScheduleForm";
 import TrackPrefsDialog, { type TrackChoice } from "../components/TrackPrefsDialog";
 import VideoPlayer, { canShowSubtitles, VideoLoading } from "../components/VideoPlayer";
 import { formatTime } from "../format";
-import { claimParked, getMyLive, parkViewer, setLeaveOnPageHide, setMyLive } from "../liveSession";
+import { claimHandoff, claimParked, getMyLive, parkViewer, peekHandoff, setLeaveOnPageHide, setMyLive } from "../liveSession";
 import { useLiveStatus, useOtherViewers } from "../liveStatus";
 import { programmeDefaults } from "../programme";
 import { useToast } from "../toast";
@@ -69,6 +69,17 @@ export default function ChannelDetail() {
     setLive(null);
     setMyLive(null);
   }
+
+  // Opened from the guide's preview of this channel: its viewer and player play on here (CH-21, CHD-03). Taken in
+  // an effect (not while rendering, which React may repeat); until then the player area stays black.
+  const [handoffPending, setHandoffPending] = useState(() => peekHandoff(channelId) !== null);
+  useEffect(() => {
+    const session = claimHandoff(channelId);
+    setHandoffPending(false);
+    if (!session) return;
+    setLive(session);
+    setMyLive({ viewerId: session.sessionId, channelId });
+  }, []);
 
   // Leaving the page or switching channel: only this viewer leaves; others keep watching. It is parked, so the
   // guide's preview (or this page's next channel) takes the stream over instead of restarting it (CHD-07).
@@ -326,6 +337,9 @@ export default function ChannelDetail() {
               }}
             />
           </>
+        ) : handoffPending ? (
+          // The preview's player arrives with the next render (CH-21).
+          <div className="player" />
         ) : stoppedByRecording && recordingElsewhere && s?.recording ? (
           <div className="card player-notice" role="status">
             <span className="rec-label">

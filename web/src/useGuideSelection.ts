@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { PreviewSelection } from "./components/GuidePreview";
+import { handOffPreview } from "./liveSession";
 import type { Channel, EpgProgramme } from "./types";
 
 // The selection per page, kept for the session so Back from a channel returns with the same preview (CH-08, CH-21).
@@ -28,7 +29,11 @@ export function useGuideSelection(page: string, from: string) {
     savedSelection.set(page, selection);
   }, [page, selection]);
 
-  const open = (c: Channel) => navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
+  // When the preview plays that channel, its player goes along and plays on (CH-21).
+  const open = (c: Channel) => {
+    handOffPreview(c.id);
+    navigate(`/channels/${c.id}`, { state: { from, autoplay: true } });
+  };
 
   // A programme on now or a "No programme" cell: the first choice selects it and starts the preview, the next
   // opens the channel (so a double click opens it at once). After a failed preview, choosing it retries.

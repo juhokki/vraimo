@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { formatTime, progressPercent } from "../format";
-import { claimParked, parkViewer, setLeaveOnPageHide } from "../liveSession";
+import { claimParked, isHandedOff, parkViewer, setLeaveOnPageHide, setPreviewLive } from "../liveSession";
 import { trackPick } from "../trackPick";
 import type { Channel, EpgProgramme, LiveInfo, StreamSession } from "../types";
 import { useApi } from "../useApi";
@@ -35,8 +35,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * The guide's preview (spec CH-20, CH-21): a small live player for the selected channel and the programme's
- * details. Its viewer is parked when the selection changes or the guide goes, so the next start (another
- * selection, or the channel page) takes the stream over instead of restarting it.
+ * details. Opening the channel it plays hands its viewer and player to the channel page, which plays on. Otherwise
+ * its viewer is parked when the selection changes or the guide goes, so the next start (another selection, or the
+ * channel page) takes the stream over instead of restarting it.
  */
 export default function GuidePreview({ selection, browsing, retryKey, onFailedChange, onOpen }: Props) {
   const [now, setNow] = useState(() => Date.now());
@@ -84,6 +85,8 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
         viewerRef.current = s.sessionId;
         setLeaveOnPageHide(s.sessionId, true);
         setSession(s);
+        // Opening this channel hands the stream to the channel page (CH-21).
+        setPreviewLive(channelId, s);
         // The server learns the channel's tracks from the stream.
         void audio.reload();
         void subtitles.reload();
@@ -104,9 +107,11 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
     })();
     return () => {
       cancelled = true;
+      setPreviewLive(channelId, null);
       const viewer = viewerRef.current;
       viewerRef.current = null;
-      if (viewer) {
+      // Handed to the channel page, which plays on with it (CH-21).
+      if (viewer && !isHandedOff(viewer)) {
         setLeaveOnPageHide(viewer, false);
         parkViewer(viewer);
       }
@@ -146,6 +151,7 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
               // Playback has ended: this viewer leaves now (it may still be counted after a lost connection).
               const viewer = viewerRef.current;
               viewerRef.current = null;
+              if (channelId !== null) setPreviewLive(channelId, null);
               if (viewer) {
                 setLeaveOnPageHide(viewer, false);
                 void api.stopLive(viewer).catch(() => {});

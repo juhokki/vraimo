@@ -1,6 +1,7 @@
 import Hls, { type FragmentLoaderConstructor, type FragmentLoaderContext, type LoaderCallbacks } from "hls.js";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DvbSubtitles } from "../dvbsub";
+import { isStreamHandedOff } from "../liveSession";
 import type { TrackPick } from "../trackPick";
 
 /** Waits before each reconnect attempt: about 30 s in all before giving up (spec CHD-13). */
@@ -103,6 +104,251 @@ async function describeFailure(src: string): Promise<Failure> {
   }
 }
 
+/** Where a playing stream's state goes: the player component showing it, or nowhere while it is parked. */
+interface Sink {
+  setWaiting(waiting: boolean): void;
+  setReconnecting(reconnecting: boolean): void;
+  showError(text: string | null): void;
+  onFatal(status: number | null, message: string): void;
+  frozen(): boolean;
+}
+
+const parkedSink: Sink = {
+  setWaiting: () => {},
+  setReconnecting: () => {},
+  showError: () => {},
+  onFatal: () => {},
+  frozen: () => false,
+};
+
+/**
+ * A stream playing in a <video> (and the canvas its subtitles are drawn on), apart from the component showing it,
+ * so another player can take it over while it plays (the guide's preview opening the channel page, spec CH-21).
+ */
+interface Media {
+  src: string;
+  startPosition: number | undefined;
+  video: HTMLVideoElement;
+  canvas: HTMLCanvasElement;
+  hls: Hls | null;
+  subs: DvbSubtitles | null;
+  sink: Sink;
+  /** The latest state, for the component that takes it over. */
+  state: { waiting: boolean; reconnecting: boolean; fatal: { status: number | null; message: string } | null };
+  /** Plays the picked audio rendition (hls.js only). */
+  applyAudio?: (pick: TrackPick | null | undefined) => void;
+  destroy(): void;
+}
+
+function createMedia(src: string, startPosition: number | undefined, audio: TrackPick | null | undefined, subtitles: TrackPick | null | undefined): Media {
+  const video = document.createElement("video");
+  video.playsInline = true;
+  const canvas = document.createElement("canvas");
+  canvas.className = "player-subtitles";
+  canvas.setAttribute("aria-hidden", "true");
+  const media: Media = {
+    src,
+    startPosition,
+    video,
+    canvas,
+    hls: null,
+    subs: null,
+    sink: parkedSink,
+    state: { waiting: true, reconnecting: false, fatal: null },
+    destroy: () => {},
+  };
+  const setWaiting = (waiting: boolean) => {
+    media.state.waiting = waiting;
+    media.sink.setWaiting(waiting);
+  };
+  const setReconnecting = (reconnecting: boolean) => {
+    media.state.reconnecting = reconnecting;
+    media.sink.setReconnecting(reconnecting);
+  };
+  const fatal = (status: number | null, message: string) => {
+    media.state.fatal = { status, message };
+    media.sink.onFatal(status, message);
+  };
+
+  let disposed = false;
+  let attempt = 0;
+  let recovering = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Unexplained errors (network trouble, playlist still fine) are retried with backoff while the last
+  // frame stays on screen; a server reason, or running out of attempts, ends playback.
+  const recover = async (retry: () => void, stopLoading: () => void) => {
+    if (disposed || recovering || media.sink.frozen()) return;
+    recovering = true;
+    const failure = await describeFailure(src);
+    if (disposed) return;
+    if (failure.explained || attempt >= RETRY_DELAYS_MS.length) {
+      recovering = false;
+      setReconnecting(false);
+      media.sink.showError(null);
+      stopLoading();
+      video.pause();
+      fatal(failure.status, failure.message);
+      return;
+    }
+    media.sink.showError(`Stream error · ${failure.status !== null ? failure.message : "Network error"} · Reconnecting…`);
+    setReconnecting(true);
+    retryTimer = setTimeout(() => {
+      recovering = false;
+      if (!disposed && !media.sink.frozen()) retry();
+    }, RETRY_DELAYS_MS[attempt++]);
+  };
+  // Playing again: hide the overlay, and later hiccups get the full set of attempts.
+  const onPlaying = () => {
+    attempt = 0;
+    setReconnecting(false);
+    setWaiting(false);
+  };
+  const onWaiting = () => setWaiting(true);
+  const onPause = () => setWaiting(false);
+  video.addEventListener("playing", onPlaying);
+  video.addEventListener("waiting", onWaiting);
+  video.addEventListener("pause", onPause);
+
+  // Without a user gesture (e.g. after a page reload) browsers only allow muted autoplay.
+  const autoplay = () =>
+    video.play().catch((err: DOMException) => {
+      if (disposed || err.name !== "NotAllowedError") return;
+      video.muted = true;
+      void video.play().catch(() => {});
+    });
+
+  // Growing playlists look "live", so players may jump to the newest segment; pull back to the requested start.
+  const enforceStart = () => {
+    if (startPosition !== undefined && Math.abs(video.currentTime - startPosition) > 3) {
+      video.currentTime = startPosition;
+    }
+  };
+  video.addEventListener("playing", enforceStart, { once: true });
+  const cleanup = () => {
+    disposed = true;
+    clearTimeout(retryTimer);
+    video.removeEventListener("playing", enforceStart);
+    video.removeEventListener("playing", onPlaying);
+    video.removeEventListener("waiting", onWaiting);
+    video.removeEventListener("pause", onPause);
+    video.remove();
+    canvas.remove();
+  };
+
+  // Prefer hls.js: native HLS (now also in Chrome/Edge) treats growing playlists as live and starts at the end.
+  if (!Hls.isSupported() && video.canPlayType("application/vnd.apple.mpegurl")) {
+    const load = () => {
+      video.src = src;
+      video.load();
+    };
+    const onLoaded = () => {
+      if (startPosition !== undefined) video.currentTime = startPosition;
+      void autoplay();
+    };
+    const onError = () => void recover(load, () => {});
+    video.addEventListener("loadedmetadata", onLoaded);
+    video.addEventListener("error", onError);
+    load();
+    media.destroy = () => {
+      cleanup();
+      video.removeEventListener("loadedmetadata", onLoaded);
+      video.removeEventListener("error", onError);
+      video.removeAttribute("src");
+      video.load();
+    };
+    return media;
+  }
+
+  if (!Hls.isSupported()) {
+    media.destroy = cleanup;
+    // Reported once a player shows it (the component's sink is set after this returns).
+    media.state.fatal = { status: null, message: "This browser cannot play HLS video" };
+    return media;
+  }
+  const subs = new DvbSubtitles(video, canvas);
+  subs.setPick(subtitles ?? null);
+  media.subs = subs;
+  const hls = new Hls({ startPosition: startPosition ?? -1, fLoader: subtitleLoader(subs) });
+  media.hls = hls;
+  hls.on(Hls.Events.INIT_PTS_FOUND, (_e, data) => {
+    if (data.id === "main") subs.initPts(data.frag.cc, data.initPTS, data.timescale);
+  });
+  hls.on(Hls.Events.ERROR, (_e, data) => {
+    if (!data.fatal) return;
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+      media.sink.showError("Stream error · Video decoding error");
+      hls.recoverMediaError();
+      return;
+    }
+    void recover(
+      () => hls.startLoad(),
+      () => hls.stopLoad(),
+    );
+  });
+  // New data arrived: the connection works again, even before playback resumes.
+  hls.on(Hls.Events.FRAG_BUFFERED, () => {
+    if (!recovering) setReconnecting(false);
+  });
+  hls.on(Hls.Events.MANIFEST_PARSED, () => void autoplay());
+  // The audio renditions are known: play the chosen one.
+  let audioPick = audio;
+  media.applyAudio = (pick) => {
+    audioPick = pick;
+    applyAudio(hls, pick);
+  };
+  hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => applyAudio(hls, audioPick));
+  hls.loadSource(src);
+  hls.attachMedia(video);
+  media.destroy = () => {
+    cleanup();
+    hls.destroy();
+    subs.destroy();
+  };
+  return media;
+}
+
+/**
+ * A stream whose player went away, kept briefly for the next player of the same stream: the channel page taking over
+ * the guide's preview (CH-21, kept in the document so it plays on), or React mounting a player again at once (dev).
+ */
+let parkedMedia: { media: Media; timer: ReturnType<typeof setTimeout> } | null = null;
+let parkingLot: HTMLDivElement | null = null;
+
+function parkMedia(media: Media, handedOff: boolean) {
+  if (parkedMedia) {
+    clearTimeout(parkedMedia.timer);
+    parkedMedia.media.destroy();
+  }
+  if (handedOff) {
+    // Still in the document, so the browser doesn't pause it while it changes pages.
+    if (!parkingLot) {
+      parkingLot = document.createElement("div");
+      parkingLot.setAttribute("aria-hidden", "true");
+      parkingLot.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
+      document.body.append(parkingLot);
+    }
+    parkingLot.append(media.video, media.canvas);
+  }
+  const timer = setTimeout(
+    () => {
+      if (parkedMedia?.media !== media) return;
+      parkedMedia = null;
+      media.destroy();
+    },
+    handedOff ? 3_000 : 0,
+  );
+  parkedMedia = { media, timer };
+}
+
+function takeParkedMedia(src: string, startPosition: number | undefined): Media | null {
+  const p = parkedMedia;
+  if (!p || p.media.src !== src || p.media.startPosition !== startPosition) return null;
+  clearTimeout(p.timer);
+  parkedMedia = null;
+  return p.media;
+}
+
 export default function VideoPlayer({
   src,
   startPosition,
@@ -121,16 +367,14 @@ export default function VideoPlayer({
   audioRef.current = audio;
   const subtitlesRef = useRef(subtitles);
   subtitlesRef.current = subtitles;
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const subsRef = useRef<DvbSubtitles | null>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const mediaRef = useRef<Media | null>(null);
   const onVideoRef = useRef(onVideo);
   onVideoRef.current = onVideo;
-  useEffect(() => {
-    onVideoRef.current?.(videoRef.current);
-    return () => onVideoRef.current?.(null);
-  }, []);
-  const hlsRef = useRef<Hls | null>(null);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  onTimeUpdateRef.current = onTimeUpdate;
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
   const onFatalRef = useRef(onFatal);
   onFatalRef.current = onFatal;
   const frozenRef = useRef(frozen);
@@ -154,169 +398,68 @@ export default function VideoPlayer({
   // Playing is wanted but the video waits for media: the first picture, or more after a stall (PC-08).
   const [waiting, setWaiting] = useState(true);
 
-  useEffect(() => {
-    const video = videoRef.current!;
-    let disposed = false;
-    let attempt = 0;
-    let recovering = false;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-
-    // Unexplained errors (network trouble, playlist still fine) are retried with backoff while the last
-    // frame stays on screen; a server reason, or running out of attempts, ends playback.
-    const recover = async (retry: () => void, stopLoading: () => void) => {
-      if (disposed || recovering || frozenRef.current) return;
-      recovering = true;
-      const failure = await describeFailure(src);
-      if (disposed) return;
-      if (failure.explained || attempt >= RETRY_DELAYS_MS.length) {
-        recovering = false;
-        setReconnecting(false);
-        showError(null);
-        stopLoading();
-        video.pause();
-        onFatalRef.current(failure.status, failure.message);
-        return;
-      }
-      showError(`Stream error · ${failure.status !== null ? failure.message : "Network error"} · Reconnecting…`);
-      setReconnecting(true);
-      retryTimer = setTimeout(() => {
-        recovering = false;
-        if (!disposed && !frozenRef.current) retry();
-      }, RETRY_DELAYS_MS[attempt++]);
+  // A layout effect, so a stream handed to another player leaves this one before React removes its element.
+  useLayoutEffect(() => {
+    const host = hostRef.current!;
+    // The guide preview's stream when this player takes it over (CH-21); otherwise a new one.
+    const media = takeParkedMedia(src, startPosition) ?? createMedia(src, startPosition, audioRef.current, subtitlesRef.current);
+    const { video } = media;
+    media.sink = {
+      setWaiting,
+      setReconnecting,
+      showError,
+      onFatal: (status, message) => onFatalRef.current(status, message),
+      frozen: () => !!frozenRef.current,
     };
-    // Playing again: hide the overlay, and later hiccups get the full set of attempts.
-    const onPlaying = () => {
-      attempt = 0;
-      setReconnecting(false);
-      setWaiting(false);
-    };
-    const onWaiting = () => setWaiting(true);
-    const onPause = () => setWaiting(false);
-    setWaiting(true);
-    video.addEventListener("playing", onPlaying);
-    video.addEventListener("waiting", onWaiting);
-    video.addEventListener("pause", onPause);
-
-    // Without a user gesture (e.g. after a page reload) browsers only allow muted autoplay.
-    const autoplay = () =>
-      video.play().catch((err: DOMException) => {
-        if (disposed || err.name !== "NotAllowedError") return;
-        video.muted = true;
-        void video.play().catch(() => {});
-      });
-
-    // Growing playlists look "live", so players may jump to the newest segment; pull back to the requested start.
-    const enforceStart = () => {
-      if (startPosition !== undefined && Math.abs(video.currentTime - startPosition) > 3) {
-        video.currentTime = startPosition;
-      }
-    };
-    video.addEventListener("playing", enforceStart, { once: true });
-    const cleanup = () => {
-      disposed = true;
-      clearTimeout(retryTimer);
+    setWaiting(media.state.waiting);
+    setReconnecting(media.state.reconnecting);
+    host.append(video, media.canvas);
+    // A stream taken over plays this player's audio and subtitles.
+    media.applyAudio?.(audioRef.current);
+    media.subs?.setPick(subtitlesRef.current ?? null);
+    const timeUpdate = () => onTimeUpdateRef.current?.(video.currentTime);
+    const ended = () => onEndedRef.current?.();
+    video.addEventListener("timeupdate", timeUpdate);
+    video.addEventListener("ended", ended);
+    mediaRef.current = media;
+    onVideoRef.current?.(video);
+    const failed = media.state.fatal;
+    if (failed) media.sink.onFatal(failed.status, failed.message);
+    return () => {
+      video.removeEventListener("timeupdate", timeUpdate);
+      video.removeEventListener("ended", ended);
+      onVideoRef.current?.(null);
+      mediaRef.current = null;
+      media.sink = parkedSink;
       setReconnecting(false);
       showError(null);
-      video.removeEventListener("playing", enforceStart);
-      video.removeEventListener("playing", onPlaying);
-      video.removeEventListener("waiting", onWaiting);
-      video.removeEventListener("pause", onPause);
-    };
-
-    // Prefer hls.js: native HLS (now also in Chrome/Edge) treats growing playlists as live and starts at the end.
-    if (!Hls.isSupported() && video.canPlayType("application/vnd.apple.mpegurl")) {
-      const load = () => {
-        video.src = src;
-        video.load();
-      };
-      const onLoaded = () => {
-        if (startPosition !== undefined) video.currentTime = startPosition;
-        void autoplay();
-      };
-      const onError = () => void recover(load, () => {});
-      video.addEventListener("loadedmetadata", onLoaded);
-      video.addEventListener("error", onError);
-      load();
-      return () => {
-        cleanup();
-        video.removeEventListener("loadedmetadata", onLoaded);
-        video.removeEventListener("error", onError);
-        video.removeAttribute("src");
-        video.load();
-      };
-    }
-
-    if (!Hls.isSupported()) {
-      cleanup();
-      onFatalRef.current(null, "This browser cannot play HLS video");
-      return;
-    }
-    const subs = new DvbSubtitles(video, canvasRef.current!);
-    subs.setPick(subtitlesRef.current ?? null);
-    subsRef.current = subs;
-    const hls = new Hls({ startPosition: startPosition ?? -1, fLoader: subtitleLoader(subs) });
-    hlsRef.current = hls;
-    hls.on(Hls.Events.INIT_PTS_FOUND, (_e, data) => {
-      if (data.id === "main") subs.initPts(data.frag.cc, data.initPTS, data.timescale);
-    });
-    hls.on(Hls.Events.ERROR, (_e, data) => {
-      if (!data.fatal) return;
-      if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-        showError("Stream error · Video decoding error");
-        hls.recoverMediaError();
-        return;
-      }
-      void recover(
-        () => hls.startLoad(),
-        () => hls.stopLoad(),
-      );
-    });
-    // New data arrived: the connection works again, even before playback resumes.
-    hls.on(Hls.Events.FRAG_BUFFERED, () => {
-      if (!recovering) setReconnecting(false);
-    });
-    hls.on(Hls.Events.MANIFEST_PARSED, () => void autoplay());
-    // The audio renditions are known: play the chosen one.
-    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => applyAudio(hls, audioRef.current));
-    hls.loadSource(src);
-    hls.attachMedia(video);
-    return () => {
-      cleanup();
-      hlsRef.current = null;
-      hls.destroy();
-      subsRef.current = null;
-      subs.destroy();
+      parkMedia(media, isStreamHandedOff(src));
     };
   }, [src, startPosition]);
 
   // A new audio choice switches the rendition without reloading.
   useEffect(() => {
-    if (hlsRef.current) applyAudio(hlsRef.current, audio);
+    mediaRef.current?.applyAudio?.(audio);
   }, [audio?.language, audio?.ordinal]);
 
   // A new subtitle choice switches what is drawn without reloading.
   useEffect(() => {
-    subsRef.current?.setPick(subtitles ?? null);
+    mediaRef.current?.subs?.setPick(subtitles ?? null);
   }, [subtitles?.language, subtitles?.ordinal, !subtitles]);
 
   // Frozen: keep the picture but stop fetching and playing.
   useEffect(() => {
     if (!frozen) return;
-    hlsRef.current?.stopLoad();
-    videoRef.current?.pause();
+    mediaRef.current?.hls?.stopLoad();
+    mediaRef.current?.video.pause();
     setReconnecting(false);
     showError(null);
   }, [frozen]);
 
   return (
     <div className="player">
-      <video
-        ref={videoRef}
-        playsInline
-        onTimeUpdate={onTimeUpdate ? (e) => onTimeUpdate(e.currentTarget.currentTime) : undefined}
-        onEnded={onEnded}
-      />
-      <canvas ref={canvasRef} className="player-subtitles" aria-hidden="true" />
+      {/* The <video> and the subtitle canvas, added by the effect above. */}
+      <div ref={hostRef} className="player-media" />
       {(loading || ((waiting || reconnecting) && !frozen)) && <VideoLoading />}
       {errorMessage && !frozen && (
         <div className="player-error-message" role="status">

@@ -87,6 +87,7 @@ import app.vraimo.ui.components.ProgrammeDialog
 import app.vraimo.ui.components.focusRing
 import app.vraimo.ui.components.leftExits
 import app.vraimo.ui.components.requestFocusWhenReady
+import app.vraimo.ui.tv.HoldBack
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VIcons
@@ -117,11 +118,14 @@ private sealed interface CatEntry {
 @Composable
 fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
     val vm = vraimoViewModel { container, api -> ChannelsViewModel(container, api) }
-    // The preview stops (and parks its viewer) first, so the channel screen takes its stream over (CH-21).
+    // The preview hands its player to the channel screen when it plays that channel; otherwise it stops and
+    // parks its viewer, so the channel screen takes the stream over (CH-21).
     val openChannel = { id: Int ->
-        vm.preview.pause()
+        vm.preview.open(id)
         onOpenChannel(id)
     }
+    // TV: holding Back opens the channel the preview plays (CH-20), which plays on full screen (CH-21).
+    HoldBack(vm.preview.playing) { vm.preview.selection?.let { openChannel(it.channel.id) } }
     val categories by vm.categories.state.collectAsStateWithLifecycle()
     val favoritesState by vm.favorites.state.collectAsStateWithLifecycle()
     val channels by vm.channels.state.collectAsStateWithLifecycle()
@@ -463,7 +467,7 @@ private fun SectionToggle(title: String, open: Boolean, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .focusRing(focused, VShapes.Radius)
+            .focusRing(focused, VShapes.Radius, grow = false)
             .clip(VShapes.Radius)
             .clickable(interaction, ripple(), role = Role.Button, onClick = onToggle)
             .heightIn(min = 40.dp)
@@ -489,7 +493,7 @@ private fun CategoryItem(name: String, selected: Boolean, starred: Boolean, onCl
     Row(
         modifier
             .fillMaxWidth()
-            .focusRing(focused, VShapes.Radius)
+            .focusRing(focused, VShapes.Radius, grow = false)
             .clip(VShapes.Radius)
             .background(if (selected) VColors.Surface2 else VColors.Surface)
             .border(1.dp, if (selected) VColors.Primary else VColors.Border, VShapes.Radius)

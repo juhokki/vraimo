@@ -596,6 +596,11 @@ select:focus,
   overflow: hidden;
 }
 
+/* Holds the <video> and subtitle canvas the player adds itself; laid out as if they were the player's own. */
+.player-media {
+  display: contents;
+}
+
 .player video {
   width: 100%;
   height: 100%;
