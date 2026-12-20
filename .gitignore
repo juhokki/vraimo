@@ -8,3 +8,4 @@ android/.kotlin/
 android/.idea/
 android/**/build/
 android/local.properties
+deploy.env

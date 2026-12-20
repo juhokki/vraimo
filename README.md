@@ -63,6 +63,8 @@ sudo systemctl enable --now vraimo
 journalctl -u vraimo -f      # follow the logs
 ```
 
+To update the server to a new release, copy `deploy.env.template` to `deploy.env`, fill it in and run `/deploy` in Claude Code (see [docs/RELEASE.md](docs/RELEASE.md#deploy)).
+
 `ExecStart` runs node directly rather than `npm start` so that SIGTERM from `systemctl stop` reaches the server, which then stops recordings and live streams cleanly. Use `which node` to find the right node path if it isn't `/usr/bin/node` (for example with nvm).
 
 ## Clients
