@@ -61,17 +61,5 @@ To put a note above the generated notes (for example, that users must reinstall)
 
 ## Deploy
 
-Copy `deploy.env.template` to `deploy.env` (git ignored) and set the production server's SSH target, the
-path of its checkout, and the restart and status commands. SSH uses the keys in your home folder
-(`~/.ssh`, ssh-agent); a key with a passphrase must be loaded into ssh-agent first.
-
-Then run `/deploy` in Claude Code (or `/deploy X.X.X` for an older release). It checks that the tag is on
-GitHub and that the server's checkout has no local changes, asks for confirmation, then on the server runs:
-
-```
-cd <path> && git fetch --tags origin && git checkout --detach vX.X.X
-npm ci && npm run build
-<restart command>
-```
-
-and finally checks the version and the status command.
+To update the production server to the release, run `/deploy` in Claude Code. See
+[deploy.md](deploy.md) for the one-time setup (SSH key, restart permission, `deploy.env`).

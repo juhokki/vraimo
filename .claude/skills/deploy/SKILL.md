@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 Deploys a release tag to the production server: SSH in, check out the tag, `npm ci`, `npm run build`, then run
 the restart command. Settings are in `deploy.env` in the project root (git ignored); `deploy.env.template` lists
-them. SSH keys come from the user's home folder as ssh finds them (`~/.ssh/config`, `~/.ssh/id_*`, ssh-agent).
+them; `docs/deploy.md` explains the setup. SSH keys come from the user's home folder as ssh finds them (`~/.ssh/config`, `~/.ssh/id_*`, ssh-agent).
 
 Shell state does not carry between Bash calls, so start every command with this loader (run from the project
 root). It reads `deploy.env` and fills in the defaults from `deploy.env.template`:
