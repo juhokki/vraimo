@@ -132,8 +132,9 @@ Categories and a programme guide for the channels in the selected category.
 - [ ] **CH-06 Small screens and TV.** The category list and the guide are separate steps. Opening a
   category is a navigation step, so the system Back button and the back button in the guide header both
   return to the list. On TV, Right on a category opens it like OK, opening a category moves focus to the
-  first channel's cell at the current time (until that cell exists, focus stays in the guide with nothing
-  shown as focused; it never goes to the navigation), pressing Left past the guide's left edge (its first cells or the
+  selected cell ([CH-17](#3-channels-page)) when the category's guide has it, so going to the list and back
+  keeps focus on the selection, and otherwise to the first channel's cell at the current time (until that
+  cell exists, focus stays in the guide with nothing shown as focused; it never goes to the navigation), pressing Left past the guide's left edge (its first cells or the
   header's back button) also returns to the list, and returning puts focus back on the category that was
   open. Picking Channels in the TV navigation always shows the category list, even when a guide was open
   (also when Channels is already the current page).
@@ -595,7 +596,8 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
 
 ## Server rules for clients
 
-The server behaviour a client depends on. The routes are in `server/src/routes/`.
+The server behaviour a client depends on. The routes are in `server/src/routes/`; [server-spec.md](server-spec.md)
+describes everything the server does.
 
 ### General
 

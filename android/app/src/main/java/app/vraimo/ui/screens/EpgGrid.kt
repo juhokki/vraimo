@@ -31,6 +31,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +78,7 @@ import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
 import kotlin.math.abs
@@ -98,6 +101,17 @@ private val SelectedCell = Color(0xFF55308D)
 
 private fun EpgProgramme.startMs() = start.toInstant().toEpochMilli()
 private fun EpgProgramme.endMs() = end.toInstant().toEpochMilli()
+
+/**
+ * TV: moves focus into the guide when its category is opened (CH-06): to the selected cell (CH-17) when the guide
+ * has it, otherwise to the first row's cell on now. The guide it is passed to provides the move.
+ */
+class GuideEntryFocus {
+    internal var move: (suspend () -> Boolean)? = null
+
+    /** Returns whether focus moved, as [requestFocusWhenReady] does. */
+    suspend fun request(): Boolean = move?.invoke() ?: false
+}
 
 /**
  * A cell of a guide row in the time window: a programme, or "No programme" (programme = null) at the current time
@@ -151,6 +165,8 @@ fun EpgGrid(
     modifier: Modifier = Modifier,
     /** Attached to the first row's cell on now, so the caller can move focus into the guide. */
     firstRowFocus: FocusRequester? = null,
+    /** TV: moves focus to the selected cell, or else to the first row's cell on now (CH-06). */
+    entryFocus: GuideEntryFocus? = null,
     /** TV browsing (CH-20): a cell got focus (null when focus left the cells), for the preview's text. */
     onBrowse: ((Channel, EpgProgramme?) -> Unit)? = null,
     onBrowseEnd: (() -> Unit)? = null,
@@ -259,6 +275,27 @@ fun EpgGrid(
         }
         restorePending = false
     }
+    // CH-06: entering the guide focuses the selected cell when this list has it, else the first row's cell on now.
+    val ownFirstRow = remember { FocusRequester() }
+    val firstRow = firstRowFocus ?: ownFirstRow
+    SideEffect {
+        entryFocus?.move = move@{
+            // A new list first goes back to the top (CH-16, the effect below); move only after that.
+            val ids = channels.joinToString(",") { it.id.toString() }
+            snapshotFlow { shownList }.first { it == ids }
+            val index = channels.indexOfFirst { c ->
+                rowCells(epg[c.id].orEmpty(), windowStart, windowEnd, now).any { it.isNow && isSelected(c.id, it.programme?.start) }
+            }
+            if (index < 0) {
+                if (listState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) listState.scrollToItem(0)
+                return@move firstRow.requestFocusWhenReady()
+            }
+            val channelId = channels[index].id
+            val key = rowCells(epg[channelId].orEmpty(), windowStart, windowEnd, now).first { it.isNow && isSelected(channelId, it.programme?.start) }.key
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+            requesterFor(channelId, key).requestFocusWhenReady()
+        }
+    }
     // CH-14: guide data for the whole list as soon as it arrives.
     LaunchedEffect(channels) { onLoadGuide(channels.map { it.id }) }
 
@@ -293,7 +330,7 @@ fun EpgGrid(
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                     GuideRow(
                         channel = c,
-                        focusRequester = if (i == 0) firstRowFocus else null,
+                        focusRequester = if (i == 0) firstRow else null,
                         requesterFor = { start -> requesterFor(c.id, start) },
                         onVertical = moveVertically?.let { move -> { cell: Cell, dir: Int -> move(i, cell, dir) } },
                         onCellFocused = { start, programme ->

@@ -14,3 +14,10 @@ When you change client behaviour or UI:
 3. **Verify against the spec.** Check each client you changed against the updated spec items, and build,
    lint and run it (`npm run lint` for the server and web client, `./gradlew lint` in `android/`). Clients must stay in sync with the spec: if a client and the spec disagree, fix one of
    them rather than leaving the mismatch.
+
+## Server changes
+
+[docs/server-spec.md](docs/server-spec.md) describes what the server must do. When you change server behaviour or
+its API, update that spec first, keeping its feature IDs and checklists consistent. Then check the server against
+it and run `npm run lint` and `npm run build`. If the change affects what clients see, also update the
+"Server rules for clients" section of `docs/client-spec.md` and the clients, as above.

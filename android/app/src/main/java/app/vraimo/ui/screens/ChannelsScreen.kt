@@ -195,12 +195,14 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             // Small screens and TV: while the list shows, the guide beside it keeps the category last opened (CH-06).
             val id = categoryId ?: if (wide) null else vm.lastCategory
             val name = categories.data?.firstOrNull { it.id == id }?.name
-            // TV: the category list is gone, so move focus to the first channel once per opened category.
-            val firstRow = remember { FocusRequester() }
+            // TV: the category list is gone, so move focus into the guide once per opened category: to the
+            // selection when this guide has it, otherwise to the first channel (CH-06).
+            val entry = remember { GuideEntryFocus() }
             // Keyed on the opened category: the guide beside the list (categoryId null) never takes focus.
             var focusedFirst by rememberSaveable(id) { mutableStateOf(false) }
-            // The first row's cell on now exists once its guide data is in (channel names can't take focus).
-            val hasRows = channels.data?.firstOrNull()?.let { epg[it.id] != null } == true
+            // The first row's cell on now exists once its guide data is in (channel names can't take focus). While
+            // another category's channels load, the previous list stays: wait for this category's.
+            val hasRows = channels.data?.firstOrNull()?.let { it.categoryId == id && epg[it.id] != null } == true
             // Until that cell exists, an invisible holder in the guide keeps focus, so it never falls back to the
             // navigation drawer when the list slides away (CH-06).
             val holder = remember { FocusRequester() }
@@ -215,7 +217,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                 if (!tv || categoryId == null || focusedFirst) return@LaunchedEffect
                 if (hasRows) {
                     // Moved on while waiting (e.g. to the back button): leave focus where it is.
-                    focusedFirst = if (leftHolder) true else firstRow.requestFocusWhenReady()
+                    focusedFirst = if (leftHolder) true else entry.request()
                     holding = false
                 } else {
                     holding = true
@@ -274,7 +276,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         onChoose = { c, p -> if (vm.preview.choose(c, p)) openChannel(c.id) },
                         onOpen = { c -> openChannel(c.id) },
                         onSelectProgramme = { c, p -> selected = c to p },
-                        firstRowFocus = firstRow,
+                        entryFocus = entry,
                         onBrowse = if (tv) ({ c, p -> vm.preview.browsing = GuidePreviewModel.Selection(c, p) }) else null,
                         onBrowseEnd = { vm.preview.browsing = null },
                         onLeftEdge = if (tv && !wide) ({ vm.clearSelection() }) else null,
