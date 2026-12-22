@@ -23,11 +23,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.vraimo.data.ImdbRating
 import app.vraimo.data.formatTime
 import app.vraimo.data.progressFraction
 import app.vraimo.player.PlayerSurface
@@ -43,6 +47,7 @@ import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
+import java.util.Locale
 
 /**
  * The guide's preview area (spec CH-20): a small live player for the selected cell's channel on the left and the
@@ -100,14 +105,21 @@ fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifie
                     Muted(info.channel.name, style = VType.Small, maxLines = 1)
                 }
                 val p = info.programme
-                Text(
-                    p?.title ?: "No programme",
-                    Modifier.pointerInput(onOpen) { detectTapGestures { onOpen() } },
-                    style = (if (tv) VType.SectionTitle else VType.Body).merge(VType.Strong),
-                    color = if (p == null) VColors.Muted else VColors.Text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // The IMDb rating follows the title and always fits: the title is shortened first (CH-20).
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        p?.title ?: "No programme",
+                        Modifier
+                            .weight(1f, fill = false)
+                            .alignByBaseline()
+                            .pointerInput(onOpen) { detectTapGestures { onOpen() } },
+                        style = (if (tv) VType.SectionTitle else VType.Body).merge(VType.Strong),
+                        color = if (p == null) VColors.Muted else VColors.Text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    p?.imdb?.let { ImdbBadge(it, Modifier.alignByBaseline()) }
+                }
                 if (p != null) {
                     Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small, maxLines = 1)
                     if (p.isOn(now)) ProgressBar(progressFraction(p.start, p.end, now), Modifier.widthIn(max = 240.dp))
@@ -138,4 +150,23 @@ fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifie
             )
         }
     }
+}
+
+private val ImdbStar = Color(0xFFF5C518)
+
+/** "★ 7.8 IMDb" beside the preview's title (CH-20). Not focusable. */
+@Composable
+private fun ImdbBadge(imdb: ImdbRating, modifier: Modifier = Modifier) {
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = ImdbStar)) { append("★ ") }
+            append(String.format(Locale.US, "%.1f", imdb.rating))
+            withStyle(SpanStyle(color = VColors.Muted)) { append(" IMDb") }
+        },
+        modifier,
+        style = VType.Small.merge(VType.Strong),
+        color = VColors.Text,
+        maxLines = 1,
+        softWrap = false,
+    )
 }

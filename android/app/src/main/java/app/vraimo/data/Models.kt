@@ -87,12 +87,17 @@ data class RecordingStorage(
     data class Upcoming(val count: Int, val minutes: Int, val estimatedBytes: Long? = null)
 }
 
+/** The programme's IMDb match, when the server found one (server EPG-06). */
+@Serializable
+data class ImdbRating(val id: String, val rating: Double, val votes: Int)
+
 @Serializable
 data class EpgProgramme(
     val title: String,
     val description: String = "",
     val start: String,
     val end: String,
+    val imdb: ImdbRating? = null,
 ) {
     fun isOn(now: Instant = Instant.now()): Boolean = start.toInstant() <= now && end.toInstant() > now
 }

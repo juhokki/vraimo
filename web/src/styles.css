@@ -1815,6 +1815,28 @@ select:focus,
   overflow: hidden;
 }
 
+.guide-preview-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-preview-title-row .guide-preview-title {
+  min-width: 0;
+}
+
+.imdb-rating {
+  flex: none;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.imdb-star {
+  color: #f5c518;
+}
+
 .guide-preview-title:hover {
   text-decoration: underline;
 }

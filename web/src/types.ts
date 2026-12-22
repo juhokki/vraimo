@@ -69,11 +69,19 @@ export interface RecordingStorage {
   upcoming: { count: number; minutes: number; estimatedBytes: number | null };
 }
 
+/** The programme's IMDb match, when the server found one (server EPG-06). */
+export interface ImdbRating {
+  id: string;
+  rating: number;
+  votes: number;
+}
+
 export interface EpgProgramme {
   title: string;
   description: string;
   start: string;
   end: string;
+  imdb?: ImdbRating;
 }
 
 export interface NowNext {

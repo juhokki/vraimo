@@ -181,11 +181,20 @@ export function streamUrl(channelId: number): string {
   return `${baseUrl}/live/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${channelId}.ts`;
 }
 
+/** A matched IMDb title (spec EPG-06). */
+export interface ImdbRating {
+  id: string;
+  rating: number;
+  votes: number;
+}
+
 export interface EpgProgramme {
   title: string;
   description: string;
   start: string;
   end: string;
+  /** Added when served (imdb.ts), never stored in the guide caches. */
+  imdb?: ImdbRating;
 }
 
 interface RawEpgListing {

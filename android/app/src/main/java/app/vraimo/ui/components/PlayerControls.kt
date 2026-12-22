@@ -59,6 +59,8 @@ import app.vraimo.ui.components.PlayerScaffold
 
 private const val HIDE_MS = 3_000L
 private const val SKIP_MS = 10_000L
+/** TV: Left/Right on the seek bar, or while the controls are hidden (spec PC-06). */
+private const val REMOTE_SKIP_MS = 30_000L
 
 /**
  * Full-screen player with custom controls (spec PC-01…): a top bar (back, title, subtitle), and a bottom
@@ -89,14 +91,17 @@ fun PlayerScaffold(
     var poke by remember { mutableIntStateOf(0) }
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
+    val seekFocus = remember { FocusRequester() }
     // The player itself (not one of its buttons) holds the focus, e.g. while the controls are hidden.
     var rootFocused by remember { mutableStateOf(false) }
-    // Move focus to play/pause once it is on screen: it only exists after the controls have appeared.
-    var focusPlay by remember { mutableStateOf(false) }
-    LaunchedEffect(focusPlay, visible) {
-        if (focusPlay && visible) {
-            playFocus.requestFocusWhenReady()
-            focusPlay = false
+    // Move focus to play/pause or the seek bar once it is on screen: they only exist after the controls
+    // have appeared.
+    var focusTarget by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(focusTarget, visible) {
+        val target = focusTarget
+        if (target != null && visible) {
+            target.requestFocusWhenReady()
+            focusTarget = null
         }
     }
 
@@ -131,18 +136,23 @@ fun PlayerScaffold(
             .focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown || e.key == Key.Back) return@onPreviewKeyEvent false
-                if (!visible) {
+                // Left/Right with a seek bar skip 30 s and focus the seek bar, so more presses keep seeking
+                // (spec PC-06). This also covers a press that comes before the focus has reached the seek bar.
+                val skip = when (e.key) {
+                    Key.DirectionLeft -> -REMOTE_SKIP_MS
+                    Key.DirectionRight -> REMOTE_SKIP_MS
+                    else -> 0L
+                }
+                val seek = skip != 0L && seekable && controller != null && ui != null
+                if (!visible || (rootFocused && controller != null)) {
                     // OK while the controls are hidden pauses (or resumes) at once; the controls come back with it.
                     val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                    if (ok && controller != null) (onTogglePlay ?: controller::togglePlay)()
-                    // Other keys only bring the controls back, with focus on play/pause.
+                    if (!visible && ok && controller != null) (onTogglePlay ?: controller::togglePlay)()
+                    if (seek) controller.skip(skip)
+                    // Other keys only bring the controls back, with focus on play/pause (a press while they show
+                    // but no button has focus goes to play/pause first).
                     show()
-                    if (controller != null) focusPlay = true
-                    true
-                } else if (rootFocused && controller != null) {
-                    // Controls showing but no button focused: the press goes to play/pause first.
-                    poke++
-                    focusPlay = true
+                    if (controller != null) focusTarget = if (seek) seekFocus else playFocus
                     true
                 } else {
                     poke++
@@ -191,7 +201,7 @@ fun PlayerScaffold(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                     .padding(start = 8.dp, end = 8.dp, top = 28.dp, bottom = 8.dp),
             ) {
-                if (controller != null && ui != null && seekable) SeekBar(controller, ui.positionMs, ui.durationMs) { poke++ }
+                if (controller != null && ui != null && seekable) SeekBar(controller, ui.positionMs, ui.durationMs, seekFocus) { poke++ }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (controller != null && ui != null) {
                         ControlButton(
@@ -245,9 +255,15 @@ fun ControlButton(
     }
 }
 
-/** Position slider; on TV, Left/Right on it skips 10 s. */
+/** Position slider; on TV, Left/Right on it skips 30 s. */
 @Composable
-private fun SeekBar(controller: PlaybackController, positionMs: Long, durationMs: Long, onInteract: () -> Unit) {
+private fun SeekBar(
+    controller: PlaybackController,
+    positionMs: Long,
+    durationMs: Long,
+    focusRequester: FocusRequester,
+    onInteract: () -> Unit,
+) {
     // A fraction of the duration: SliderState's range is fixed, but a recording in progress keeps growing.
     val state = remember { SliderState(0f, 0, 0f..1f) }
     var dragging by remember { mutableStateOf(false) }
@@ -273,11 +289,12 @@ private fun SeekBar(controller: PlaybackController, positionMs: Long, durationMs
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
+            .focusRequester(focusRequester)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
-                    Key.DirectionLeft -> controller.skip(-SKIP_MS)
-                    Key.DirectionRight -> controller.skip(SKIP_MS)
+                    Key.DirectionLeft -> controller.skip(-REMOTE_SKIP_MS)
+                    Key.DirectionRight -> controller.skip(REMOTE_SKIP_MS)
                     else -> return@onPreviewKeyEvent false
                 }
                 onInteract()

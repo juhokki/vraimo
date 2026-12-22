@@ -54,6 +54,7 @@ depend on, written from their side.
   | `ffprobePath` | next to ffmpeg | ffprobe executable; by default ffmpeg's path with "ffmpeg" replaced by "ffprobe", or `ffprobe` when `ffmpegPath` has no folder |
   | `dataDir` | `./data` | Database, logs and working files |
   | `channelCacheTtlMinutes` | 360 | How long the channel list is fresh ([PRV-02](#3-provider-and-channel-list)) |
+  | `imdbRatings` | `true` | Add IMDb ratings to guide programmes ([EPG-05](#5-guide-data)) |
 
   Relative paths are resolved against the config file's folder. `saveFolder` and `dataDir` are created if they
   don't exist.
@@ -62,8 +63,8 @@ depend on, written from their side.
      carry on.
   2. Delete the live and playback working folders (`dataDir/live`, `dataDir/playback`), and unfinished prepared
      playback folders (`dataDir/vod/*.tmp`).
-  3. Start loading the channel list ([PRV-02](#3-provider-and-channel-list)) and the XMLTV guide
-     ([EPG-03](#5-guide-data)) in the background.
+  3. Start loading the channel list ([PRV-02](#3-provider-and-channel-list)), the XMLTV guide
+     ([EPG-03](#5-guide-data)) and the IMDb ratings ([EPG-05](#5-guide-data)) in the background.
   4. Recover recordings interrupted by a stop or crash ([REC-08](#11-recorder)), then start the scheduler
      ([SCH-05](#10-schedules)).
   5. Listen on `port`, and log the address and the save folder.
@@ -144,8 +145,8 @@ depend on, written from their side.
 
 ## 5. Guide data
 
-- [ ] **EPG-01 Programmes.** A programme is `{ title, description, start, end }`, with `start` and `end` as ISO 8601
-  UTC times. A missing title is "Untitled"; a missing description is "". Lists are sorted by start and hold only
+- [ ] **EPG-01 Programmes.** A programme is `{ title, description, start, end, imdb? }`, with `start` and `end` as
+  ISO 8601 UTC times, and `imdb` as in [EPG-06](#5-guide-data). A missing title is "Untitled"; a missing description is "". Lists are sorted by start and hold only
   programmes that haven't ended.
 - [ ] **EPG-02 Routes.**
   - `GET /api/epg?ids=1,2,3` returns `{ "‹channelId›": [programmes] }`. Up to 50 distinct ids; repeats are
@@ -193,6 +194,34 @@ depend on, written from their side.
   - A channel is fetched at most once at a time; requests during it share the answer.
   - When a fetch is paused or backed off and nothing is cached, the channel's guide is unavailable
     ([EPG-02](#5-guide-data)).
+- [ ] **EPG-05 IMDb ratings.** With `imdbRatings` on, the server keeps an index of IMDb ratings built from IMDb's
+  non-commercial datasets (`https://datasets.imdbws.com/`, for personal, non-commercial use). With it off, nothing
+  is downloaded and programmes have no ratings.
+  - The build reads, as streams, without saving the downloads:
+    1. `title.ratings.tsv.gz`: titles with at least 1000 votes (fewer votes means obscure titles, which cause
+       false matches on generic programme names);
+    2. `title.basics.tsv.gz`: of those, only films (the types movie, tvMovie, tvSpecial, short and tvShort, with
+       their runtime) and series (tvSeries and tvMiniSeries), with their primary and original titles and start
+       year;
+    3. `title.akas.tsv.gz`: the kept titles' other titles for the regions FI and SE.
+  - The index is saved to `dataDir/imdb-index.json` and loaded from there at startup. It is rebuilt in the
+    background when it is older than 7 days, checked at startup and every 24 hours. A failed build is retried
+    after 1 hour and the old index is kept meanwhile. The log says when a build starts and ends ("IMDb index
+    built: ‹n› titles in ‹s› s") or fails.
+- [ ] **EPG-06 Matching.** Every guide route ([EPG-02](#5-guide-data)) adds `imdb: { id, rating, votes }` to a
+  programme whose title matches a title in the index (`id` is the IMDb id such as `tt0111161`, `rating` the
+  average from 1 to 10 with one decimal). Without a match, or before an index has loaded, the field is left out.
+  - Before matching, the programme title loses a leading "Elokuva:", "Film:" or "Movie:", and trailing
+    parentheses holding an age limit or marker such as "(12)", "(S)" or "(T)". A trailing "(‹year›)" is removed
+    and used as the year.
+  - Titles are compared ignoring case, accents, punctuation, "&" against "and", and
+    spacing.
+  - A film only matches a programme whose length (end − start) is from 3/4 of the film's runtime to twice it
+    plus 30 minutes, so a talk show or concert that shares a film's name doesn't get its rating. Series and
+    films without a runtime aren't checked.
+  - Of several matching titles, the one whose start year is within a year of the programme's year wins; the year
+    comes from the title, else from the first year between 1920 and next year in the description. Otherwise, and
+    among equals, the title with most votes wins.
 
 ## 6. Audio and subtitle tracks
 

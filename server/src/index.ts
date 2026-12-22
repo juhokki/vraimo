@@ -16,6 +16,7 @@ import schedulesRouter from "./routes/schedules.js";
 import { checkFfmpeg, startScheduler, stopScheduler } from "./scheduler.js";
 import { warmChannelCache } from "./xtream.js";
 import { startEpgGuide, stopEpgGuide } from "./epg.js";
+import { startImdb, stopImdb } from "./imdb.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -62,6 +63,7 @@ resetHlsDirs();
 initVod();
 warmChannelCache();
 startEpgGuide();
+startImdb();
 await startScheduler();
 
 const server = app.listen(config.port, () => {
@@ -76,6 +78,7 @@ async function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
   server.close();
   stopEpgGuide();
+  stopImdb();
   await stopAllHls("Server shutting down");
   await stopVod();
   await stopScheduler();

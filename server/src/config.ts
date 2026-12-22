@@ -17,6 +17,8 @@ const configSchema = z.object({
   ffprobePath: z.string().min(1).optional(),
   dataDir: z.string().min(1).default("./data"),
   channelCacheTtlMinutes: z.number().positive().default(360),
+  /** IMDb ratings for guide programmes, from IMDb's datasets (spec EPG-05). */
+  imdbRatings: z.boolean().default(true),
 });
 
 export type Config = z.infer<typeof configSchema>;

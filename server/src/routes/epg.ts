@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../http.js";
 import { getEpg } from "../epg.js";
+import { withRatings } from "../imdb.js";
 import { EpgUnavailableError, type EpgProgramme } from "../xtream.js";
 
 const router = Router();
@@ -40,7 +41,7 @@ router.get("/", async (req, res) => {
   const ids = idsSchema.parse(req.query.ids);
   const result: Record<number, EpgProgramme[]> = {};
   await forEachConcurrent(ids, async (id) => {
-    result[id] = await safeEpg(id);
+    result[id] = withRatings(await safeEpg(id));
   });
   res.json(result);
 });
@@ -50,7 +51,7 @@ router.get("/now-next", async (req, res) => {
   const result: Record<number, { now: EpgProgramme | null; next: EpgProgramme | null }> = {};
   const nowIso = new Date().toISOString();
   await forEachConcurrent(ids, async (id) => {
-    const programmes = await safeEpg(id);
+    const programmes = withRatings(await safeEpg(id));
     const current = programmes.find((p) => p.start <= nowIso && p.end > nowIso) ?? null;
     const next = programmes.find((p) => p.start >= (current?.end ?? nowIso)) ?? null;
     result[id] = { now: current, next };
@@ -61,7 +62,7 @@ router.get("/now-next", async (req, res) => {
 router.get("/:channelId", async (req, res) => {
   const channelId = z.coerce.number().int().positive().parse(req.params.channelId);
   try {
-    res.json(await getEpg(channelId));
+    res.json(withRatings(await getEpg(channelId)));
   } catch (err) {
     if (err instanceof EpgUnavailableError) {
       res.set("Retry-After", String(Math.ceil(err.retryAfterMs / 1000)));

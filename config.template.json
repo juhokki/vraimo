@@ -8,5 +8,6 @@
   "port": 8080,
   "ffmpegPath": "ffmpeg",
   "dataDir": "./data",
-  "channelCacheTtlMinutes": 360
+  "channelCacheTtlMinutes": 360,
+  "imdbRatings": true
 }

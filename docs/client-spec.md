@@ -196,6 +196,11 @@ Categories and a programme guide for the channels in the selected category.
   - On the left, a small 16:9 live player. On the right, the selection's channel logo and name, the
     programme title, its time range, a progress bar and its description, cut to a few lines ("No programme"
     and the channel for a "No programme" cell).
+  - **IMDb rating.** When the programme shown has `imdb` ([guide data](#guide-data)), its rating follows the
+    title on the same line: an amber star and the rating with one decimal, then "IMDb" in muted text
+    ("★ 7.8 IMDb"). It isn't a link and isn't focusable, and nothing is shown for a programme without one.
+    The title is shortened first, so the rating always fits. This applies to the selection and to
+    browsing alike.
   - With nothing selected, the player area is dark and shows "Select a programme to preview it".
   - Selecting starts live TV for that channel as the channel page does ([CHD-04](#4-channel-page),
     including `format: "ts"` on Android), with sound and the channel's saved audio and subtitles
@@ -220,7 +225,7 @@ Categories and a programme guide for the channels in the selected category.
     as a short press.
   - **Browsing.** When guide cells are reached by focus (the D-pad on TV, the keyboard on the web; not
     touch or mouse), the preview's text follows the focused cell: its channel, programme, time range,
-    progress bar (only for a programme on now) and description, or "No programme". This applies to any cell,
+    progress bar (only for a programme on now), IMDb rating and description, or "No programme". This applies to any cell,
     including later programmes. The player doesn't follow: it keeps playing the selection until a cell is
     chosen with OK or Enter ([CH-17](#3-channels-page)). With nothing selected, the player keeps showing
     "Select a programme to preview it". When focus leaves the guide's cells, the text shows the selection
@@ -581,8 +586,10 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
 - [ ] **PC-05 Keyboard (web).** Space or K play/pause, M mute, F fullscreen, and ←/→ skip 10 seconds where
   there is a seek bar. Not while typing in a field or while a dialog is open.
 - [ ] **PC-06 Remote (TV).** Focus starts on play/pause. While the controls are hidden, OK pauses (or resumes)
-  playback and shows the controls; any other key only shows them. On the seek bar, Left and Right skip 10 seconds. Back first hides visible controls,
-  then leaves the page.
+  playback and shows the controls with focus on play/pause. Where there is a seek bar, Left and Right while the
+  controls are hidden skip 30 seconds back or forward and show the controls with focus on the seek bar; any
+  other key only shows them, with focus on play/pause. On the seek bar, Left and Right skip 30 seconds (the
+  ±10 s buttons stay 10 seconds). Back first hides visible controls, then leaves the page.
 - [ ] **PC-07 Dialogs.** Opening a dialog from the controls (Audio & subtitles, Record, Details) leaves
   browser fullscreen first, so the dialog is visible.
 - [ ] **PC-08 Loading indicator.** Whenever video is on its way, every player (the channel page, the
@@ -606,6 +613,13 @@ describes everything the server does.
 - Send `X-Client-Id: <uuid>` on every request ([APP-02](#1-app-wide)).
 - The provider allows **one connection**. A recording always has priority over live TV, there is at most
   one live channel at a time, and any number of devices can watch that one channel.
+
+### Guide data
+
+- Guide programmes (`GET /api/epg?ids=…`, `/api/epg/now-next`, `/api/epg/:channelId`) are
+  `{ title, description, start, end, imdb? }`. `imdb` is `{ id, rating, votes }` when the server matched the
+  title to an IMDb title ([server EPG-06](server-spec.md#5-guide-data)); it is left out otherwise, and always
+  when the server has ratings turned off. Treat it as optional.
 
 ### Live TV
 

@@ -208,9 +208,20 @@ export default function GuidePreview({ selection, browsing, retryKey, onFailedCh
               <ChannelLogo src={info.channel.logo} />
               <span className="truncate">{info.channel.name}</span>
             </div>
-            <button type="button" className="guide-preview-title" onClick={onOpen} title={`Watch ${channel?.name ?? info.channel.name}`}>
-              {programme?.title ?? "No programme"}
-            </button>
+            <div className="guide-preview-title-row">
+              <button type="button" className="guide-preview-title" onClick={onOpen} title={`Watch ${channel?.name ?? info.channel.name}`}>
+                {programme?.title ?? "No programme"}
+              </button>
+              {programme?.imdb && (
+                // CH-20: the rating follows the title and always fits; the title is shortened first.
+                <span className="imdb-rating" title={`IMDb ${programme.imdb.rating.toFixed(1)} (${programme.imdb.votes.toLocaleString()} votes)`}>
+                  <span className="imdb-star" aria-hidden="true">
+                    ★
+                  </span>{" "}
+                  {programme.imdb.rating.toFixed(1)} <span className="muted">IMDb</span>
+                </span>
+              )}
+            </div>
             {programme && (
               <>
                 <span className="muted small">
