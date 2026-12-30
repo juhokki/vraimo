@@ -446,10 +446,13 @@ suspend fun FocusRequester.requestFocusWhenReady(): Boolean {
     var focused = 0
     repeat(20) {
         withFrameNanos { }
-        if (runCatching { requestFocus() }.isSuccess && ++focused >= 3) return true
+        if (tryFocus() && ++focused >= 3) return true
     }
     return focused > 0
 }
+
+/** Moves focus now; false when it didn't move, e.g. the target isn't on screen (a plain requestFocus() doesn't tell). */
+fun FocusRequester.tryFocus(): Boolean = runCatching { requestFocus(FocusDirection.Enter) }.getOrDefault(false)
 
 /**
  * TV: pressing Left out of this group runs [onLeft] instead of moving focus onwards (into the

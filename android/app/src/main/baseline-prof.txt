@@ -1,0 +1,4 @@
+# The app's own code, compiled ahead of time so the first time a page opens is as quick as later ones (the libraries
+# bring their own profiles). Merged into the release build; R8 renames it along with the code.
+HSPLapp/vraimo/**->**(**)**
+Lapp/vraimo/**;

@@ -53,7 +53,7 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
     onBrowse?.(e.currentTarget.matches(":focus-visible") ? { channel, programme } : null);
   };
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const { epg, loading: epgLoading } = useChannelEpg(channels);
+  const { epg, loading: epgLoading, failure } = useChannelEpg(channels);
   const [restore] = useState(() => savedScroll.get(from));
   const [limit, setLimit] = useState(() => restore?.limit ?? PAGE_SIZE);
   const [now, setNow] = useState(() => Date.now());
@@ -201,7 +201,9 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
             </div>
   
             {channels.slice(0, limit).map((c) => {
-              const list = epg[c.id];
+              // Couldn't be loaded: a "No programme" cell, so the channel can still be watched (CH-14).
+              const failed = !epg[c.id] && !!failure?.channels.has(c.id);
+              const list = epg[c.id] ?? (failed ? [] : undefined);
               return (
                 <div key={c.id} className="epg-row">
                   <div className="epg-cell" title={c.name}>
@@ -227,7 +229,11 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
                           onFocus={(e) => browse(e, c, null)}
                         >
                           <span className="epg-prog-title truncate">No programme</span>
-                          {list.length === 0 && <span className="epg-prog-time truncate">No guide data</span>}
+                          {list.length === 0 && (
+                            <span className="epg-prog-time truncate">
+                              {failed ? "Guide data not loaded" : "No guide data"}
+                            </span>
+                          )}
                         </button>
                       );
                     })()}
@@ -281,6 +287,11 @@ export default function EpgGrid({ channels, from, loading = false, selection, on
           <div className="epg-loading" role="status" style={trackArea}>
             <span className="spinner" aria-hidden="true" />
             <span>{loading ? "Loading channels…" : "Loading guide…"}</span>
+          </div>
+        )}
+        {!showLoading && failure && (
+          <div className="epg-failure" role="status">
+            Could not load the guide: {failure.message}
           </div>
         )}
       </div>

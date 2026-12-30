@@ -3,6 +3,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { config } from "./config.js";
 import type { EpgProgramme, ImdbRating } from "./xtream.js";
@@ -128,17 +129,24 @@ export function withRatings(programmes: EpgProgramme[]): EpgProgramme[] {
 async function eachRow(file: string, signal: AbortSignal, onRow: (cols: string[]) => void): Promise<void> {
   const res = await fetch(`${DATASETS}/${file}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]) });
   if (!res.ok || !res.body) throw new Error(`${file}: HTTP ${res.status}`);
-  const lines = readline.createInterface({
-    input: Readable.fromWeb(res.body as WebReadableStream<Uint8Array>).pipe(createGunzip()),
-    crlfDelay: Infinity,
-  });
-  let first = true;
-  for await (const line of lines) {
-    if (first) {
-      first = false;
-      continue;
+  // pipeline() passes a download error (reset, timeout, abort) on to gunzip, so the loop below throws instead of
+  // the error going unhandled and crashing the server.
+  const gunzip = createGunzip();
+  const piped = pipeline(Readable.fromWeb(res.body as WebReadableStream<Uint8Array>), gunzip);
+  piped.catch(() => {}); // Seen through gunzip by the loop; awaited below.
+  const lines = readline.createInterface({ input: gunzip, crlfDelay: Infinity });
+  try {
+    let first = true;
+    for await (const line of lines) {
+      if (first) {
+        first = false;
+        continue;
+      }
+      onRow(line.split("\t"));
     }
-    onRow(line.split("\t"));
+    await piped;
+  } finally {
+    gunzip.destroy();
   }
 }
 

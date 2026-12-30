@@ -46,6 +46,8 @@ client disagree, raise it and fix one of them.
   Channels leaves the app. On TV the app opens on Channels with the category list showing, its first
   category selected and focused (the first favorite, or the first category if there are no favorites),
   and that category's guide beside the list as when returning to it (CH-06).
+  On TV the open drawer covers part of the page, which doesn't move or change size, and pages change
+  without an animation, so the remote works again at once after a page change (e.g. Back from a player).
 - [ ] **APP-02 Client id.** On first run, generate a random UUID v4 and store it permanently on the
   device. Send it as the `X-Client-Id` header on every API request. If storage is unavailable, keep one id
   for the lifetime of the app session. The server uses it to tell "this device" from "another device".
@@ -72,6 +74,10 @@ client disagree, raise it and fix one of them.
 - [ ] **APP-09 Version.** The settings screen shows the app's version below its other contents, in small
   muted text: "Version ‹version›" (Android: the app's `versionName`, e.g. "Version 0.4.0"). The web client
   has no settings screen.
+- [ ] **APP-10 TV screen edges.** Some TVs crop the edges of the picture. On TV, keep everything that can take
+  focus or must be read at least 48 dp from the left and right edges and 27 dp from the top and bottom, on every
+  page, in the player controls ([PC-01](#10-player-controls)) and in the [Record dialog](#5-record-dialog).
+  Backgrounds, video, the closed side drawer and lists that scroll can reach the edge.
 
 ## 2. Channel search
 
@@ -128,7 +134,8 @@ Categories and a programme guide for the channels in the selected category.
   fails, undo the change and show "Could not update favorites: ‹error›". Favorites are stored on the
   server and shared by all devices.
 - [ ] **CH-05 Selecting a category.** Selecting a category shows its channels
-  (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category.
+  (`GET /api/channels?categoryId=`) in the guide, and highlights the selected category. Selecting another
+  category while one is still loading shows the last one selected, without waiting for the earlier one.
 - [ ] **CH-06 Small screens and TV.** The category list and the guide are separate steps. Opening a
   category is a navigation step, so the system Back button and the back button in the guide header both
   return to the list. On TV, Right on a category opens it like OK, opening a category moves focus to the
@@ -161,7 +168,8 @@ Categories and a programme guide for the channels in the selected category.
   column only labels the row: it can't be chosen or focused. A horizontal
   timeline starts at the current half hour and has 30-minute time labels. The first label of each day also
   shows the day ("Tue 3 Dec"). The timeline covers at least 6 hours, extends to the end of the latest guide
-  data, and is at most 48 hours long.
+  data, and is at most 48 hours long. On TV the rows, and the preview above them
+  ([CH-20](#3-channels-page)), are low enough that at least five whole channels fit on the screen.
 - [ ] **CH-12 Programmes.** Each programme shows its title and time range ("20:00 – 21:00") and is sized to
   its length. The programme on now is highlighted, with a progress bar. A "now" line marks the current
   time. Everything updates every minute.
@@ -170,7 +178,13 @@ Categories and a programme guide for the channels in the selected category.
   so the top rows come first. Skip channels loaded less than 15 minutes ago, and load each channel's data
   again after 15 minutes. When the category changes, drop batches not yet sent for the old one. Show a
   placeholder until a row's data arrives, "No guide data" when a channel has none, and a "Loading guide…"
-  indicator until the first batch has arrived.
+  indicator until the first batch has arrived. Guide data may be dropped for lists other than the last few
+  shown.
+  - **Failures.** When a batch fails, its channels without data get a "No programme" cell
+    ([CH-13](#3-channels-page)) with "Guide data not loaded", so they can still be focused and watched, and a
+    small notice at the bottom of the guide shows "Could not load the guide: ‹error›" without blocking it.
+    Failed batches are asked for again after 5, 10, 20 and 40 seconds, then every minute. The notice goes
+    once every channel's data has loaded.
 - [ ] **CH-15 Long lists.** Render channels in pages of about 100 and add more as the user scrolls.
 - [ ] **CH-16 Category change.** Changing category scrolls the guide back to the top and to the current
   time.
@@ -190,12 +204,16 @@ Categories and a programme guide for the channels in the selected category.
 - [ ] **CH-19 Up and down on TV.** From a cell, Up/Down moves to the next channel's cell at the same time:
   from a cell on now (a programme on now or "No programme"), to that row's cell on now; otherwise to the
   cell overlapping it that starts closest to it, or when none overlaps, the row's cell nearest in time.
-  Every row has a cell at the current time, so focus never goes to the channel names.
+  Every row has a cell at the current time, so focus never goes to the channel names. Every press counts,
+  however quick: a press that comes before the focus has moved continues from the row it is moving to. If
+  the focused cell leaves the guide (its programme ended, or data arrived), focus goes to its row's cell at
+  the current time.
 - [ ] **CH-20 Preview.** Above the grid (on large screens and TV under the category name) is a preview
   area. It has the same height whatever is shown, so the grid never moves:
   - On the left, a small 16:9 live player. On the right, the selection's channel logo and name, the
     programme title, its time range, a progress bar and its description, cut to a few lines ("No programme"
-    and the channel for a "No programme" cell).
+    and the channel for a "No programme" cell). On TV, where the area is low, the time range is on the
+    channel's line, the title takes one line and the description at most two.
   - **IMDb rating.** When the programme shown has `imdb` ([guide data](#guide-data)), its rating follows the
     title on the same line: an amber star and the rating with one decimal, then "IMDb" in muted text
     ("★ 7.8 IMDb"). It isn't a link and isn't focusable, and nothing is shown for a programme without one.
@@ -456,7 +474,8 @@ Details of one programme, and the way to record it. Opened from the guide on the
 ([CH-18](#3-channels-page)) and the search results page ([SRCH-07](#2-channel-search)).
 
 - [ ] **PD-01 Content.** The channel logo and name, the programme title, the full date and time ("Tuesday
-  3 Dec · 20:00 – 21:00") and the description, if there is one, in full.
+  3 Dec · 20:00 – 21:00") and the description, if there is one, in full. A long description scrolls; on TV it
+  can then take focus (Up from Record), and Up and Down scroll it before moving on.
 - [ ] **PD-02 Programme on now.** For a programme that has started, also show a "Now" marker and a progress
   bar.
 - [ ] **PD-03 Record.** "Record" closes this dialog and opens the [Record dialog](#5-record-dialog) filled
@@ -482,7 +501,9 @@ Details of one programme, and the way to record it. Opened from the guide on the
   title, channel and time ("The schedule is removed. Any existing recordings are kept."). It sends
   `DELETE /api/schedules/:id` and shows the toast "Schedule deleted". Once the server confirms, the
   schedule leaves the list at once, without waiting for the list to reload, and a reload that started
-  earlier doesn't bring it back. Until then the dialog stays open, showing it is working.
+  earlier doesn't bring it back. Until then the dialog stays open, showing it is working. On TV, focus then
+  goes to the same button of the next schedule (or the one before, when it was the last); only with none left
+  does it go to the navigation.
 - [ ] **SCH-05 Stop.** For a recording in progress, the button is "Stop". It asks "Stop recording?" ("The
   recording stops now. The part recorded so far is kept in Recordings."). It sends the same DELETE and
   shows the toast "Recording stopped". The schedule leaves the list as in SCH-04.
@@ -503,11 +524,13 @@ Details of one programme, and the way to record it. Opened from the guide on the
   - the error message, if any
   - the file name
 - [ ] **REC-03 Play.** "Play" is offered when the status isn't failed and the size is above zero, and
-  opens the [recording player](#9-recording-player-page). This includes recordings still in progress.
+  opens the [recording player](#9-recording-player-page). This includes recordings still in progress. On TV,
+  Back from the player returns focus to that recording's Play button.
 - [ ] **REC-04 Delete.** For any status except recording, "Delete" asks "Delete recording?", showing the
   title, channel, start and size ("The video file is permanently deleted from disk. This cannot be
   undone."). It sends `DELETE /api/recordings/:id` and shows the toast "Recording deleted". The recording
-  leaves the list as schedules do (SCH-04). A recording in
+  leaves the list, and focus moves on TV, as with schedules (SCH-04); with no recordings left, focus goes to
+  the storage info button (REC-06). A recording in
   progress can't be deleted: stop it from Schedules first.
 - [ ] **REC-05 States.** Show "Loading recordings…", the error message on failure, and "No recordings yet."
   when the list is empty.
@@ -575,7 +598,8 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
   in the page header, and the top bar shows only the subtitle and extras until browser fullscreen). A
   bottom bar with play/pause, mute (plus a volume slider where there is a pointer; phones and TVs use their
   hardware volume), the page's own items (CHD-01, PLY-01), the page's actions on the right, and on the web
-  a fullscreen toggle. Both bars sit on dark gradients over the video.
+  a fullscreen toggle. Both bars sit on dark gradients over the video. On TV the gradients reach the screen's
+  edges, and the bars' contents keep the margins of [APP-10](#1-app-wide).
 - [ ] **PC-02 Nothing playing.** While no video plays (preview, notices, prompts), the bars stay visible with
   Back and the actions, but without the playback buttons.
 - [ ] **PC-03 Hiding.** While playing, the controls fade out after 3 seconds without interaction, and the
@@ -585,11 +609,16 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
   them (touch). A mouse click on the video plays or pauses, and a double click toggles fullscreen (web).
 - [ ] **PC-05 Keyboard (web).** Space or K play/pause, M mute, F fullscreen, and ←/→ skip 10 seconds where
   there is a seek bar. Not while typing in a field or while a dialog is open.
-- [ ] **PC-06 Remote (TV).** Focus starts on play/pause. While the controls are hidden, OK pauses (or resumes)
-  playback and shows the controls with focus on play/pause. Where there is a seek bar, Left and Right while the
+- [ ] **PC-06 Remote (TV).** Focus starts on play/pause. While the controls are hidden, OK on a
+  recording pauses playback and shows the controls with focus on play/pause. On live TV it only shows the
+  controls with focus on play/pause, because pausing gives up the stream (CHD-19): a second OK pauses. Where there is a seek bar, Left and Right while the
   controls are hidden skip 30 seconds back or forward and show the controls with focus on the seek bar; any
   other key only shows them, with focus on play/pause. On the seek bar, Left and Right skip 30 seconds (the
   ±10 s buttons stay 10 seconds). Back first hides visible controls, then leaves the page.
+  - One press of OK does one thing, however long it is held: it doesn't also press the button that gets focus.
+  - Each Left or Right press moves the seek bar and the time shown at once, and presses add up. The player
+    itself seeks once, a moment (about 0.4 seconds) after the last press, so holding the button doesn't load
+    video on the way.
 - [ ] **PC-07 Dialogs.** Opening a dialog from the controls (Audio & subtitles, Record, Details) leaves
   browser fullscreen first, so the dialog is visible.
 - [ ] **PC-08 Loading indicator.** Whenever video is on its way, every player (the channel page, the
@@ -598,6 +627,9 @@ Custom controls drawn over the video, shared by the [channel page](#4-channel-pa
   loading until the first picture, buffering after a stall, reconnecting (CHD-13) and restarting after a
   pause (CHD-19). Starting and the video loading use the same indicator in the same place, so it reads as
   one. The platform's own buffering indicator is not used.
+- [ ] **PC-09 Screen saver.** While video plays or is on its way (PC-08), the screen stays on. While paused,
+  after the end or when nothing plays, the device's screen saver and sleep work as usual. Browsers do this
+  by themselves.
 
 ---
 

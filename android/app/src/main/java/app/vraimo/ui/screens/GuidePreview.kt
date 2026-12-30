@@ -64,7 +64,7 @@ fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifie
 
     val selection = model.selection
     Row(
-        modifier.fillMaxWidth().height(if (tv) 180.dp else 120.dp).padding(bottom = 8.dp),
+        modifier.fillMaxWidth().height(if (tv) 124.dp else 120.dp).padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp),
     ) {
         Box(
@@ -102,7 +102,10 @@ fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifie
             if (info != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ChannelLogo(info.channel.logo, size = 24.dp)
-                    Muted(info.channel.name, style = VType.Small, maxLines = 1)
+                    // TV: the times share this line, leaving room for the description in the low preview.
+                    val times = info.programme?.takeIf { tv }?.let { "· ${formatTime(it.start)} – ${formatTime(it.end)}" }.orEmpty()
+                    Muted(info.channel.name, Modifier.weight(1f, fill = false), style = VType.Small, maxLines = 1)
+                    if (times.isNotEmpty()) Muted(times, style = VType.Small, maxLines = 1)
                 }
                 val p = info.programme
                 // The IMDb rating follows the title and always fits: the title is shortened first (CH-20).
@@ -115,16 +118,16 @@ fun GuidePreview(model: GuidePreviewModel, onOpen: () -> Unit, modifier: Modifie
                             .pointerInput(onOpen) { detectTapGestures { onOpen() } },
                         style = (if (tv) VType.SectionTitle else VType.Body).merge(VType.Strong),
                         color = if (p == null) VColors.Muted else VColors.Text,
-                        maxLines = 2,
+                        maxLines = if (tv) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     p?.imdb?.let { ImdbBadge(it, Modifier.alignByBaseline()) }
                 }
                 if (p != null) {
-                    Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small, maxLines = 1)
+                    if (!tv) Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Small, maxLines = 1)
                     if (p.isOn(now)) ProgressBar(progressFraction(p.start, p.end, now), Modifier.widthIn(max = 240.dp))
                     if (p.description.isNotBlank()) {
-                        Text(p.description, style = VType.Small, color = VColors.Muted, maxLines = if (tv) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        Text(p.description, style = VType.Small, color = VColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

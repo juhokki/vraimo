@@ -78,6 +78,7 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
     val channels by vm.channels.state.collectAsStateWithLifecycle()
     val epg by vm.epg.data.collectAsStateWithLifecycle()
     val epgLoading by vm.epg.loading.collectAsStateWithLifecycle()
+    val epgFailure by vm.epg.failure.collectAsStateWithLifecycle()
     val status by liveStatusStore().status.collectAsStateWithLifecycle()
     val tv = LocalIsTv.current
     val padding = LocalScreenPadding.current
@@ -89,8 +90,8 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
     // TV: start on the first result, once.
     val firstRow = remember { FocusRequester() }
     var focusedFirst by rememberSaveable { mutableStateOf(false) }
-    // The first row's cell on now exists once its guide data is in (channel names can't take focus).
-    val hasRows = channels.data?.firstOrNull()?.let { epg[it.id] != null } == true
+    // The first row's cell on now exists once its guide data is in, or failed to load (channel names can't take focus).
+    val hasRows = channels.data?.firstOrNull()?.let { it.id in epg || epgFailure?.channels?.contains(it.id) == true } == true
     LaunchedEffect(tv, hasRows) {
         if (tv && hasRows && !focusedFirst) focusedFirst = firstRow.requestFocusWhenReady()
     }
@@ -124,9 +125,11 @@ fun SearchResultsScreen(query: String, onBack: () -> Unit, onOpenChannel: (Int) 
                 channels = list,
                 epg = epg,
                 epgLoading = epgLoading,
+                epgFailure = epgFailure,
                 channelsLoading = false,
                 onLoadGuide = vm.epg::load,
                 isSelected = vm.preview::isSelected,
+                selectedChannel = vm.preview.selection?.channel?.id,
                 onChoose = { c, p -> if (vm.preview.choose(c, p)) openChannel(c.id) },
                 onOpen = { c -> openChannel(c.id) },
                 onSelectProgramme = { c, p -> selected = c to p },

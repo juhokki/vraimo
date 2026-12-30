@@ -7,15 +7,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,6 +35,7 @@ import app.vraimo.data.formatDateTime
 import app.vraimo.data.formatDuration
 import app.vraimo.data.formatTime
 import app.vraimo.data.recordingDuration
+import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.common.RecordingsViewModel
 import app.vraimo.ui.common.ResState
@@ -46,6 +54,8 @@ import app.vraimo.ui.components.StatusBadge
 import app.vraimo.ui.components.VButton
 import app.vraimo.ui.components.VCard
 import app.vraimo.ui.components.WarnText
+import app.vraimo.ui.components.requestFocusWhenReady
+import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VIcons
 import app.vraimo.ui.theme.VType
@@ -82,6 +92,42 @@ private fun Actions(content: @Composable () -> Unit) {
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 }
 
+/**
+ * TV: focus on the list pages when an item is removed (spec SCH-04). It moves to the same button of the next item
+ * before the removed one goes; otherwise it would land in the navigation drawer, which opens then.
+ */
+private class RemovalFocus(val list: LazyListState) {
+    private val buttons = HashMap<Int, FocusRequester>()
+
+    /** Attached to the button that removes item [id]. */
+    fun button(id: Int): FocusRequester = buttons.getOrPut(id) { FocusRequester() }
+
+    /** [ids] are the items with that button, in list order; [fallback] takes focus when [id] was the only one. */
+    suspend fun leave(id: Int, ids: List<Int>, fallback: FocusRequester? = null) {
+        val i = ids.indexOf(id)
+        val next = ids.getOrNull(i + 1) ?: ids.getOrNull(i - 1)
+        if (i < 0 || next == null) {
+            if (fallback != null) {
+                list.scrollToItem(0)
+                fallback.requestFocusWhenReady()
+            }
+            return
+        }
+        // Neighbours are close by: bring the next one in only if it isn't there at all.
+        if (list.layoutInfo.visibleItemsInfo.none { it.key == next }) {
+            list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { list.scrollToItem(it.index + if (i + 1 < ids.size) 0 else -1) }
+        }
+        button(next).requestFocusWhenReady()
+        buttons.remove(id)
+    }
+}
+
+@Composable
+private fun rememberRemovalFocus(): RemovalFocus {
+    val list = rememberLazyListState()
+    return remember(list) { RemovalFocus(list) }
+}
+
 /** Port of Schedules.tsx. */
 @Composable
 fun SchedulesScreen() {
@@ -92,9 +138,12 @@ fun SchedulesScreen() {
     var editing by remember { mutableStateOf<Schedule?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
     val toast = rememberToast()
+    val tv = LocalIsTv.current
+    val focus = rememberRemovalFocus()
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = focus.list,
         contentPadding = LocalScreenPadding.current,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -110,7 +159,7 @@ fun SchedulesScreen() {
                 s.error?.let { ErrorText(it, small = true) }
                 Actions {
                     if (s.status == Status.SCHEDULED) VButton("Edit", { editing = s })
-                    VButton(if (s.status == Status.RECORDING) "Stop" else "Delete", { removing = s }, style = BtnStyle.Danger)
+                    VButton(if (s.status == Status.RECORDING) "Stop" else "Delete", { removing = s }, style = BtnStyle.Danger, focusRequester = focus.button(s.id))
                 }
             }
         }
@@ -136,6 +185,7 @@ fun SchedulesScreen() {
             onDismiss = { removing = null },
             onConfirm = {
                 vm.api.deleteSchedule(s.id)
+                if (tv) focus.leave(s.id, state.data.orEmpty().map { it.id })
                 vm.gone += s.id
                 toast(if (stopping) "Recording stopped" else "Schedule deleted")
                 removing = null
@@ -163,10 +213,25 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
     val state = loaded.copy(data = loaded.data?.filter { it.id !in vm.gone })
     var deleting by remember { mutableStateOf<Recording?>(null) }
     var showStorage by remember { mutableStateOf(false) }
+    val tv = LocalIsTv.current
+    val storageFocus = remember { FocusRequester() }
+    // TV: back from the player, focus returns to the Play button that opened it (REC-03), once the shell's
+    // navigation is back (showing it again moves the page, which drops focus).
+    var opened by rememberSaveable { mutableStateOf<Int?>(null) }
+    val returnedFrom = remember { opened }
+    val playFocus = remember { FocusRequester() }
+    val chromeHidden = LocalChromeHidden.current.value
+    LaunchedEffect(chromeHidden) {
+        if (!tv || chromeHidden || returnedFrom == null || opened == null) return@LaunchedEffect
+        opened = null
+        playFocus.requestFocusWhenReady()
+    }
     val toast = rememberToast()
+    val focus = rememberRemovalFocus()
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = focus.list,
         contentPadding = LocalScreenPadding.current,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -177,6 +242,10 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
                 { showStorage = true },
                 style = BtnStyle.Ghost,
                 tint = VColors.Primary,
+                // Can't take focus before the list has loaded, so the page's focus waits for the recordings (APP-01).
+                modifier = Modifier
+                    .focusRequester(storageFocus)
+                    .focusProperties { canFocus = loaded.data != null || loaded.error != null },
             )
         }
         items(state.data.orEmpty(), key = { it.id }) { r ->
@@ -189,8 +258,16 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
                 Muted(r.fileName, style = VType.Small, maxLines = 1)
                 if (r.playable || r.status != Status.RECORDING) {
                     Actions {
-                        if (r.playable) VButton("Play", { onPlay(r.id) }, style = BtnStyle.Primary)
-                        if (r.status != Status.RECORDING) VButton("Delete", { deleting = r }, style = BtnStyle.Danger)
+                        if (r.playable) VButton(
+                            "Play",
+                            {
+                                opened = r.id
+                                onPlay(r.id)
+                            },
+                            style = BtnStyle.Primary,
+                            focusRequester = if (r.id == returnedFrom) playFocus else null,
+                        )
+                        if (r.status != Status.RECORDING) VButton("Delete", { deleting = r }, style = BtnStyle.Danger, focusRequester = focus.button(r.id))
                     }
                 }
             }
@@ -206,6 +283,7 @@ fun RecordingsScreen(onPlay: (Int) -> Unit) {
             onDismiss = { deleting = null },
             onConfirm = {
                 vm.api.deleteRecording(r.id)
+                if (tv) focus.leave(r.id, state.data.orEmpty().filter { it.status != Status.RECORDING }.map { it.id }, storageFocus)
                 vm.gone += r.id
                 toast("Recording deleted")
                 deleting = null

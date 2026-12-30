@@ -1581,6 +1581,22 @@ select:focus,
   animation: epg-loading-in 0.2s ease-out 0.15s both;
 }
 
+/* Guide data failed to load (spec CH-14): a notice only, the guide stays usable */
+.epg-failure {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--danger);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
 @keyframes epg-loading-in {
   from {
     opacity: 0;

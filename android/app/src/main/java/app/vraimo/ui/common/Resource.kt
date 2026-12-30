@@ -3,6 +3,7 @@ package app.vraimo.ui.common
 import app.vraimo.data.userMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,14 @@ class Resource<T>(
 
     fun refresh() {
         scope.launch { load() }
+    }
+
+    private var latest: Job? = null
+
+    /** Loads again without waiting for an earlier [reloadLatest] still running: that one is dropped. */
+    fun reloadLatest() {
+        latest?.cancel()
+        latest = scope.launch { load() }
     }
 
     private suspend fun load() = mutex.withLock {

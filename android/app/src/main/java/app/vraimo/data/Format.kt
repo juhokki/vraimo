@@ -60,11 +60,15 @@ fun formatBytes(bytes: Long): String {
     return if (i == 0) "${value.roundToInt()} ${units[i]}" else String.format(Locale.US, "%.1f %s", value, units[i])
 }
 
-fun progressFraction(start: String, end: String, now: Instant = Instant.now()): Float {
-    val s = start.toInstant().toEpochMilli()
-    val e = end.toInstant().toEpochMilli()
-    if (e <= s) return 0f
-    return ((now.toEpochMilli() - s).toFloat() / (e - s)).coerceIn(0f, 1f)
+fun progressFraction(p: EpgProgramme, now: Instant = Instant.now()): Float =
+    progressFraction(p.startMs, p.endMs, now)
+
+fun progressFraction(start: String, end: String, now: Instant = Instant.now()): Float =
+    progressFraction(start.toInstant().toEpochMilli(), end.toInstant().toEpochMilli(), now)
+
+private fun progressFraction(startMs: Long, endMs: Long, now: Instant): Float {
+    if (endMs <= startMs) return 0f
+    return ((now.toEpochMilli() - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
 }
 
 fun formatClock(seconds: Double): String {
@@ -84,7 +88,7 @@ fun recordingDuration(r: Recording): String {
 
 /** Record defaults for an EPG programme: from now (if already started) to the programme end. */
 fun programmeDefaults(p: EpgProgramme): ScheduleDefaults {
-    val start = Instant.ofEpochMilli(max(System.currentTimeMillis(), p.start.toInstant().toEpochMilli()))
-    val minutes = max(1, ceil((p.end.toInstant().toEpochMilli() - start.toEpochMilli()) / 60_000.0).toInt())
+    val start = Instant.ofEpochMilli(max(System.currentTimeMillis(), p.startMs))
+    val minutes = max(1, ceil((p.endMs - start.toEpochMilli()) / 60_000.0).toInt())
     return ScheduleDefaults(p.title, start, minutes)
 }

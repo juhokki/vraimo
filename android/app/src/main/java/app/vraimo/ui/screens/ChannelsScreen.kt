@@ -132,6 +132,7 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
     val categoryId by vm.category.collectAsStateWithLifecycle()
     val epg by vm.epg.data.collectAsStateWithLifecycle()
     val epgLoading by vm.epg.loading.collectAsStateWithLifecycle()
+    val epgFailure by vm.epg.failure.collectAsStateWithLifecycle()
     val status by liveStatusStore().status.collectAsStateWithLifecycle()
     val tv = LocalIsTv.current
     val padding = LocalScreenPadding.current
@@ -200,9 +201,9 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
             val entry = remember { GuideEntryFocus() }
             // Keyed on the opened category: the guide beside the list (categoryId null) never takes focus.
             var focusedFirst by rememberSaveable(id) { mutableStateOf(false) }
-            // The first row's cell on now exists once its guide data is in (channel names can't take focus). While
+            // The first row's cell on now exists once its guide data is in, or failed to load (channel names can't take focus). While
             // another category's channels load, the previous list stays: wait for this category's.
-            val hasRows = channels.data?.firstOrNull()?.let { it.categoryId == id && epg[it.id] != null } == true
+            val hasRows = channels.data?.firstOrNull()?.let { it.categoryId == id && (it.id in epg || epgFailure?.channels?.contains(it.id) == true) } == true
             // Until that cell exists, an invisible holder in the guide keeps focus, so it never falls back to the
             // navigation drawer when the list slides away (CH-06).
             val holder = remember { FocusRequester() }
@@ -270,9 +271,11 @@ fun ChannelsScreen(onOpenChannel: (Int) -> Unit) {
                         channels = list,
                         epg = epg,
                         epgLoading = epgLoading,
+                        epgFailure = epgFailure,
                         channelsLoading = channels.loading,
                         onLoadGuide = vm.epg::load,
                         isSelected = vm.preview::isSelected,
+                        selectedChannel = vm.preview.selection?.channel?.id,
                         onChoose = { c, p -> if (vm.preview.choose(c, p)) openChannel(c.id) },
                         onOpen = { c -> openChannel(c.id) },
                         onSelectProgramme = { c, p -> selected = c to p },

@@ -7,18 +7,25 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[], pollMs?: n
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
+  // Answers count only for the current dependencies: one for e.g. the category picked before is dropped (spec CH-05).
+  const generation = useRef(0);
+
   const reload = useCallback(async () => {
+    const mine = generation.current;
     try {
-      setData(await fetcherRef.current());
+      const result = await fetcherRef.current();
+      if (mine !== generation.current) return;
+      setData(result);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (mine === generation.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (mine === generation.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    generation.current++;
     setLoading(true);
     void reload();
     if (!pollMs) return;

@@ -44,7 +44,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.tv.material3.DrawerValue
-import androidx.tv.material3.NavigationDrawer
+import androidx.tv.material3.ModalNavigationDrawer
 import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.NavigationDrawerItemDefaults
 import app.vraimo.R
@@ -61,6 +61,9 @@ import app.vraimo.ui.currentTab
 import app.vraimo.ui.openTab
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
+
+/** The closed drawer: its icons (tv-material's 56 dp items) with the drawer's own 12 dp padding on each side. */
+private val CLOSED_DRAWER_WIDTH = 80.dp
 
 /** TV shell: side navigation drawer with the Vraimo brand, like the web desktop nav. */
 @Composable
@@ -137,7 +140,8 @@ fun TvShell() {
             if (chromeHidden.value) {
                 host()
             } else {
-                NavigationDrawer(
+                // Opens over the page, so the page isn't laid out again on every frame of the animation (APP-01).
+                ModalNavigationDrawer(
                     drawerContent = { value ->
                         Column(
                             Modifier
@@ -213,7 +217,7 @@ fun TvShell() {
                         }
                     },
                 ) {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(start = CLOSED_DRAWER_WIDTH)) {
                         ShellBanners(nav, entry)
                         Box(
                             Modifier

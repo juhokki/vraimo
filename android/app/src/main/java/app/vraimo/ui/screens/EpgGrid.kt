@@ -33,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,17 +68,19 @@ import app.vraimo.data.EpgProgramme
 import app.vraimo.data.formatShortDay
 import app.vraimo.data.formatTime
 import app.vraimo.data.progressFraction
-import app.vraimo.data.toInstant
 import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.components.ChannelLogo
 import app.vraimo.ui.components.Muted
 import app.vraimo.ui.components.ProgressBar
 import app.vraimo.ui.components.rememberNow
+import app.vraimo.ui.common.EpgFailure
 import app.vraimo.ui.components.requestFocusWhenReady
+import app.vraimo.ui.components.tryFocus
 import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VColors
 import app.vraimo.ui.theme.VShapes
 import app.vraimo.ui.theme.VType
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -89,6 +92,8 @@ private const val MIN_SPAN_MIN = 6 * 60
 private const val MAX_SPAN_MIN = 48 * 60
 private val DP_PER_MIN = 4.dp
 private val ROW_HEIGHT = 64.dp
+/** TV: just high enough for a cell's title, times and progress bar, so at least five channels fit (CH-11). */
+private val TV_ROW_HEIGHT = 52.dp
 private val HEAD_HEIGHT = 40.dp
 /** Half-hour slots built on each side of the visible part of the timeline, so cells are ready before they show. */
 private const val MARGIN_SLOTS = 3
@@ -96,11 +101,6 @@ private const val MARGIN_SLOTS = 3
 private val FocusedCell = Color(0xFF3A3A44)
 /** The selected cell (CH-17): half primary colour, half Surface. */
 private val SelectedCell = Color(0xFF55308D)
-
-/** Rows beyond the visible ones whose guide data is fetched ahead. */
-
-private fun EpgProgramme.startMs() = start.toInstant().toEpochMilli()
-private fun EpgProgramme.endMs() = end.toInstant().toEpochMilli()
 
 /**
  * TV: moves focus into the guide when its category is opened (CH-06): to the selected cell (CH-17) when the guide
@@ -118,23 +118,35 @@ class GuideEntryFocus {
  * when nothing is on (CH-13). [key] identifies it for focus: the programme's start, or null for "No programme".
  */
 private class Cell(val programme: EpgProgramme?, val startMs: Long, val endMs: Long, val isNow: Boolean) {
-    val key: Long? get() = programme?.startMs()
+    val key: Long? get() = programme?.startMs
 }
 
 /** The cells drawn in the guide's time window, in time order. */
 private fun rowCells(programmes: List<EpgProgramme>, windowStart: Long, windowEnd: Long, now: Instant): List<Cell> {
     val nowMs = now.toEpochMilli()
     val cells = programmes.mapNotNull { p ->
-        val start = maxOf(p.startMs(), windowStart)
-        val end = minOf(p.endMs(), windowEnd)
+        val start = maxOf(p.startMs, windowStart)
+        val end = minOf(p.endMs, windowEnd)
         if (end <= start) null else Cell(p, start, end, p.isOn(now))
     }
     if (cells.any { it.isNow }) return cells
     // Nothing on now: from the last programme that ended (or the window's start) to the next one (or the end).
-    val start = programmes.filter { it.endMs() <= nowMs }.maxOfOrNull { it.endMs() }?.coerceAtLeast(windowStart) ?: windowStart
-    val end = programmes.firstOrNull { it.startMs() > nowMs }?.startMs()?.coerceAtMost(windowEnd) ?: windowEnd
+    val start = programmes.filter { it.endMs <= nowMs }.maxOfOrNull { it.endMs }?.coerceAtLeast(windowStart) ?: windowStart
+    val end = programmes.firstOrNull { it.startMs > nowMs }?.startMs?.coerceAtMost(windowEnd) ?: windowEnd
     if (end <= start) return cells
     return (cells + Cell(null, start, end, isNow = true)).sortedBy { it.startMs }
+}
+
+/** TV: the Up/Down move under way to a row that isn't on screen yet, and the cell it goes to (CH-19). */
+private class VerticalMove {
+    var job: Job? = null
+    var row = 0
+    var cell: Cell? = null
+}
+
+/** Whether focus is in the guide's cells; read when a focused cell goes away (CH-19). */
+private class GridFocus {
+    var inside = false
 }
 
 private fun floorToSlot(ms: Long) = ms / (SLOT_MIN * MINUTE_MS) * SLOT_MIN * MINUTE_MS
@@ -150,12 +162,16 @@ fun EpgGrid(
     epg: Map<Int, List<EpgProgramme>>,
     /** The top rows are waiting for their first guide data. */
     epgLoading: Boolean,
+    /** Channels whose guide data couldn't be loaded, and why (CH-14). */
+    epgFailure: EpgFailure?,
     /** The channel list itself is (re)loading, e.g. after switching category. */
     channelsLoading: Boolean,
     /** Called with every channel id when the list arrives (EpgLoader.load). */
     onLoadGuide: (List<Int>) -> Unit,
     /** Whether a cell is the selected one (CH-17): the channel and the programme's start, null for "No programme". */
     isSelected: (Int, String?) -> Boolean,
+    /** The selected cell's channel. */
+    selectedChannel: Int?,
     /** A programme on now or "No programme" was chosen: select it, or open the selected one (CH-17). */
     onChoose: (Channel, EpgProgramme?) -> Unit,
     /** Long press on a cell on now: open the channel at once (CH-17). */
@@ -181,7 +197,7 @@ fun EpgGrid(
     val windowStart = floorToSlot(nowMs)
     val windowEnd = remember(channels, epg, windowStart) {
         var latest = nowMs + MIN_SPAN_MIN * MINUTE_MS
-        channels.forEach { c -> epg[c.id]?.lastOrNull()?.let { latest = maxOf(latest, it.end.toInstant().toEpochMilli()) } }
+        channels.forEach { c -> epg[c.id]?.lastOrNull()?.let { latest = maxOf(latest, it.endMs) } }
         minOf(floorToSlot(latest) + SLOT_MIN * MINUTE_MS, windowStart + MAX_SPAN_MIN * MINUTE_MS)
     }
     val trackWidth = minutesToDp(windowEnd - windowStart)
@@ -216,23 +232,19 @@ fun EpgGrid(
     // moved to a given cell: when returning from a channel, and for Up/Down between programmes.
     val cellFocus = remember { HashMap<Pair<Int, Long?>, FocusRequester>() }
     val requesterFor = { channelId: Int, start: Long? -> cellFocus.getOrPut(channelId to start) { FocusRequester() } }
-    // Focus a cell in row [index], scrolling the row on screen first if it isn't composed.
-    val focusCell = { index: Int, channelId: Int, start: Long? ->
-        scope.launch {
-            val visible = listState.layoutInfo.visibleItemsInfo
-            if (visible.none { it.index == index }) {
-                val first = visible.firstOrNull()?.index ?: 0
-                listState.scrollToItem(if (index < first) index else maxOf(0, index - visible.size + 1))
-            }
-            requesterFor(channelId, start).requestFocusWhenReady()
-        }
-    }
+    // A row's programmes: none when they couldn't be loaded (the row then has a "No programme" cell, CH-14), and
+    // null while they are on their way.
+    val programmesOf = { id: Int -> epg[id] ?: if (epgFailure != null && id in epgFailure.channels) emptyList() else null }
     // TV Up/Down from a cell (CH-19): from one on now, the cell on now in that row; otherwise the one overlapping
     // this cell that starts closest to it, or else the row's cell nearest in time. Every loaded row has a cell on now.
-    val moveVertically: ((Int, Cell, Int) -> Boolean)? = if (!tv) null else { from, cell, dir ->
-        val to = from + dir
+    val moving = remember { VerticalMove() }
+    val moveVertically: ((Int, Cell, Int) -> Boolean)? = if (!tv) null else { from, pressed, dir ->
+        // While a move to a row off screen is under way, the next press goes on from that row.
+        val pending = moving.job?.isActive == true
+        val cell = moving.cell?.takeIf { pending } ?: pressed
+        val to = (if (pending) moving.row else from) + dir
         val target = channels.getOrNull(to)
-        val cells = target?.let { epg[it.id] }?.let { rowCells(it, windowStart, windowEnd, now) }.orEmpty()
+        val cells = target?.let { programmesOf(it.id) }?.let { rowCells(it, windowStart, windowEnd, now) }.orEmpty()
         val pick = when {
             cells.isEmpty() -> null
             cell.isNow -> cells.firstOrNull { it.isNow }
@@ -241,11 +253,42 @@ fun EpgGrid(
         }
         if (target == null || pick == null) {
             // Off the list, or that row has no guide data yet: stay here.
-            target != null
+            target != null || pending
         } else {
-            focusCell(to, target.id, pick.key)
+            moving.job?.cancel()
+            val requester = requesterFor(target.id, pick.key)
+            val onScreen = { listState.layoutInfo.visibleItemsInfo.any { it.index == to } }
+            // At once when the row is there, so the next press already starts from it.
+            if (!onScreen() || !requester.tryFocus()) {
+                moving.row = to
+                moving.cell = pick
+                moving.job = scope.launch {
+                    if (!onScreen()) {
+                        val visible = listState.layoutInfo.visibleItemsInfo
+                        val first = visible.firstOrNull()?.index ?: 0
+                        listState.scrollToItem(if (to < first) to else maxOf(0, to - visible.size + 1))
+                    }
+                    var tries = 0
+                    while (!requester.tryFocus() && tries++ < 20) withFrameNanos { }
+                }
+            }
             true
         }
+    }
+    // The focused cell left the guide (its programme ended, or data came in its place): focus the row's cell on now
+    // (CH-19). Focus is still inside when this is composed; the cell goes right after.
+    val gridFocus = remember { GridFocus() }
+    val focusedCellGone = remember(channels, epg, epgFailure, windowStart, windowEnd, now, focusChannel, focusStart) {
+        val id = focusChannel?.takeIf { id -> tv && gridFocus.inside && channels.any { it.id == id } }
+        val cells = id?.let(programmesOf)?.let { rowCells(it, windowStart, windowEnd, now) }
+        cells != null && cells.none { it.key == focusStart }
+    }
+    LaunchedEffect(focusedCellGone) {
+        val id = focusChannel
+        if (!focusedCellGone || id == null) return@LaunchedEffect
+        val key = rowCells(programmesOf(id).orEmpty(), windowStart, windowEnd, now).firstOrNull { it.isNow }?.key
+        // In the grid's scope: recomposing clears the flag, which would cancel it here.
+        scope.launch { requesterFor(id, key).requestFocusWhenReady() }
     }
 
     LaunchedEffect(channels) {
@@ -256,6 +299,9 @@ fun EpgGrid(
             focusChannel = null
             focusStart = null
             restorePending = false
+            // Requesters of the rows that are gone.
+            val shown = channels.mapTo(HashSet()) { it.id }
+            cellFocus.keys.retainAll { it.first in shown }
         }
         shownList = ids
     }
@@ -268,7 +314,7 @@ fun EpgGrid(
         if (index >= 0) {
             val channelId = channels[index].id
             // The programme may have left the guide meanwhile (it ended); the row's cell on now takes its place.
-            val cells = rowCells(epg[channelId].orEmpty(), windowStart, windowEnd, now)
+            val cells = rowCells(programmesOf(channelId).orEmpty(), windowStart, windowEnd, now)
             val start = focusStart?.takeIf { s -> cells.any { it.key == s } } ?: cells.firstOrNull { it.isNow }?.key
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
             requesterFor(channelId, start).requestFocusWhenReady()
@@ -283,17 +329,17 @@ fun EpgGrid(
             // A new list first goes back to the top (CH-16, the effect below); move only after that.
             val ids = channels.joinToString(",") { it.id.toString() }
             snapshotFlow { shownList }.first { it == ids }
-            val index = channels.indexOfFirst { c ->
-                rowCells(epg[c.id].orEmpty(), windowStart, windowEnd, now).any { it.isNow && isSelected(c.id, it.programme?.start) }
+            val index = channels.indexOfFirst { it.id == selectedChannel }
+            val cell = channels.getOrNull(index)?.let { c ->
+                programmesOf(c.id)?.let { rowCells(it, windowStart, windowEnd, now) }
+                    ?.firstOrNull { it.isNow && isSelected(c.id, it.programme?.start) }
             }
-            if (index < 0) {
+            if (cell == null) {
                 if (listState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) listState.scrollToItem(0)
                 return@move firstRow.requestFocusWhenReady()
             }
-            val channelId = channels[index].id
-            val key = rowCells(epg[channelId].orEmpty(), windowStart, windowEnd, now).first { it.isNow && isSelected(channelId, it.programme?.start) }.key
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
-            requesterFor(channelId, key).requestFocusWhenReady()
+            requesterFor(channels[index].id, cell.key).requestFocusWhenReady()
         }
     }
     // CH-14: guide data for the whole list as soon as it arrives.
@@ -325,7 +371,12 @@ fun EpgGrid(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(VColors.Border))
 
-            Box(Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) onBrowseEnd?.invoke() }) {
+            Box(
+                Modifier.fillMaxSize().onFocusChanged {
+                    gridFocus.inside = it.hasFocus
+                    if (!it.hasFocus) onBrowseEnd?.invoke()
+                },
+            ) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                     GuideRow(
@@ -338,7 +389,8 @@ fun EpgGrid(
                             focusStart = start
                             onBrowse?.invoke(c, programme)
                         },
-                        programmes = epg[c.id],
+                        programmes = programmesOf(c.id),
+                        failed = c.id !in epg,
                         windowStart = windowStart,
                         windowEnd = windowEnd,
                         shownFrom = shownFrom,
@@ -382,6 +434,21 @@ fun EpgGrid(
                 CircularProgressIndicator(Modifier.width(16.dp).height(16.dp), strokeWidth = 2.dp)
                 Text(if (channelsLoading) "Loading channels…" else "Loading guide…", style = VType.Small)
             }
+        } else if (epgFailure != null) {
+            // Only a notice: the rows can still be used, and loading is tried again by itself (CH-14).
+            Text(
+                "Could not load the guide: ${epgFailure.message}",
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 27.dp, start = 16.dp, end = 16.dp)
+                    .clip(VShapes.Pill)
+                    .background(VColors.Surface2)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                color = VColors.Danger,
+                style = VType.Small,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -398,6 +465,8 @@ private fun GuideRow(
     /** A cell in this row got focus: the programme's start time and the programme, or nulls for "No programme". */
     onCellFocused: (Long?, EpgProgramme?) -> Unit,
     programmes: List<EpgProgramme>?,
+    /** [programmes] is empty because they couldn't be loaded (CH-14). */
+    failed: Boolean,
     windowStart: Long,
     windowEnd: Long,
     /** The part of the timeline to build cells for (near the screen). */
@@ -413,7 +482,7 @@ private fun GuideRow(
     onOpen: (Channel) -> Unit,
     onSelectProgramme: (Channel, EpgProgramme) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(vertical = 2.dp)) {
+    Row(Modifier.fillMaxWidth().height(if (LocalIsTv.current) TV_ROW_HEIGHT else ROW_HEIGHT).padding(vertical = 2.dp)) {
         // The channel only labels the row: it can't be chosen or focused (CH-11).
         Box(
             Modifier.width(channelColumn).fillMaxHeight().padding(end = 2.dp)
@@ -446,6 +515,7 @@ private fun GuideRow(
                             onClick = { if (cell.isNow) onChoose(channel, p) else if (p != null) onSelectProgramme(channel, p) },
                             onLongClick = if (cell.isNow) ({ onOpen(channel) }) else null,
                             onFocused = { onCellFocused(cell.key, p) },
+                            focusKey = cell.key,
                             focusRequester = requesterFor(cell.key),
                             highlighted = cell.isNow && p != null,
                             selected = cell.isNow && isSelected(channel.id, p?.start),
@@ -474,11 +544,11 @@ private fun GuideRow(
                         ) {
                             if (p == null) {
                                 Muted("No programme", style = VType.Small, maxLines = 1)
-                                if (programmes.isEmpty()) Muted("No guide data", style = VType.Badge, maxLines = 1)
+                                if (programmes.isEmpty()) Muted(if (failed) "Guide data not loaded" else "No guide data", style = VType.Badge, maxLines = 1)
                             } else {
                                 Text(p.title, style = VType.Small.merge(VType.Strong), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Muted("${formatTime(p.start)} – ${formatTime(p.end)}", style = VType.Badge, maxLines = 1)
-                                if (cell.isNow) ProgressBar(progressFraction(p.start, p.end, now), Modifier.padding(top = 2.dp))
+                                Muted("${formatTime(Instant.ofEpochMilli(p.startMs))} – ${formatTime(Instant.ofEpochMilli(p.endMs))}", style = VType.Badge, maxLines = 1)
+                                if (cell.isNow) ProgressBar(progressFraction(p, now), Modifier.padding(top = 2.dp))
                             }
                         }
                         }
@@ -496,6 +566,8 @@ private fun GuideCell(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onFocused: () -> Unit = {},
+    /** What the cell shows: [onFocused] is called again when it changes under the focus. */
+    focusKey: Long? = null,
     focusRequester: FocusRequester? = null,
     highlighted: Boolean = false,
     /** The cell the preview plays (CH-17). */
@@ -505,7 +577,7 @@ private fun GuideCell(
     val tv = LocalIsTv.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    LaunchedEffect(focused) { if (focused) onFocused() }
+    LaunchedEffect(focused, focusKey) { if (focused) onFocused() }
     val fill = when {
         focused -> FocusedCell
         selected -> SelectedCell
@@ -527,7 +599,7 @@ private fun GuideCell(
             // TV has no touch, so no ripple (and nothing to clip it to the rounded corners).
             .then(if (tv) Modifier else Modifier.clip(VShapes.Radius))
             .combinedClickable(interaction, if (tv) null else ripple(), role = Role.Button, onLongClick = onLongClick, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = if (tv) 2.dp else 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) { content() }

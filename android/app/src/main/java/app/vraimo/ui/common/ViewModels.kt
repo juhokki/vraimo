@@ -89,7 +89,7 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
         private set
 
     init {
-        viewModelScope.launch { category.map { shownCategory }.distinctUntilChanged().drop(1).collect { channels.reload() } }
+        viewModelScope.launch { category.map { shownCategory }.distinctUntilChanged().drop(1).collect { channels.reloadLatest() } }
         viewModelScope.launch {
             favorites.state.collect { state -> state.data?.let { favIds = it.toSet() } }
         }
@@ -112,7 +112,7 @@ class ChannelsViewModel(private val container: AppContainer, private val api: Vr
     fun showBeside(id: String, from: CategorySection) {
         section = from
         lastCategory = id
-        viewModelScope.launch { channels.reload() }
+        channels.reloadLatest()
     }
 
     fun clearSelection() {

@@ -1,6 +1,7 @@
 package app.vraimo.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.Instant
 
 // Mirrors web/src/types.ts. Timestamps stay ISO strings, as the API sends them.
@@ -99,7 +100,11 @@ data class EpgProgramme(
     val end: String,
     val imdb: ImdbRating? = null,
 ) {
-    fun isOn(now: Instant = Instant.now()): Boolean = start.toInstant() <= now && end.toInstant() > now
+    /** [start] and [end] in epoch ms, parsed once while loading (off the main thread): the guide reads them a lot. */
+    @Transient val startMs: Long = start.toInstant().toEpochMilli()
+    @Transient val endMs: Long = end.toInstant().toEpochMilli()
+
+    fun isOn(now: Instant = Instant.now()): Boolean = now.toEpochMilli() in startMs..<endMs
 }
 
 @Serializable

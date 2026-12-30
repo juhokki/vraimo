@@ -1,5 +1,7 @@
 package app.vraimo.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -14,6 +16,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -27,6 +30,7 @@ import app.vraimo.ui.screens.SearchResultsScreen
 import app.vraimo.ui.components.ChannelSearchScreen
 import app.vraimo.ui.screens.SettingsScreen
 import app.vraimo.ui.components.StatusBanners
+import app.vraimo.ui.theme.LocalIsTv
 import app.vraimo.ui.theme.VIcons
 import kotlinx.serialization.Serializable
 
@@ -102,7 +106,7 @@ fun HideChrome(hidden: Boolean) {
 
 @Composable
 fun VraimoNavHost(nav: NavHostController, modifier: Modifier = Modifier) {
-    NavHost(nav, startDestination = ChannelsRoute, modifier = modifier) {
+    val pages: NavGraphBuilder.() -> Unit = {
         composable<ChannelsRoute> {
             ChannelsScreen(onOpenChannel = { nav.navigate(ChannelRoute(it, autoplay = true)) })
         }
@@ -139,5 +143,23 @@ fun VraimoNavHost(nav: NavHostController, modifier: Modifier = Modifier) {
             )
         }
         composable<SettingsRoute> { SettingsScreen() }
+    }
+    if (LocalIsTv.current) {
+        // No animation between pages: keys only reach the new page once it has ended, so a press made right after
+        // e.g. Back from a player would be lost (spec APP-01).
+        NavHost(
+            nav,
+            startDestination = ChannelsRoute,
+            modifier = modifier,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+            predictivePopEnterTransition = { EnterTransition.None },
+            predictivePopExitTransition = { ExitTransition.None },
+            builder = pages,
+        )
+    } else {
+        NavHost(nav, startDestination = ChannelsRoute, modifier = modifier, builder = pages)
     }
 }

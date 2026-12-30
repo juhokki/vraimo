@@ -148,6 +148,7 @@ fun ScheduleFormSheet(
     }
     // Save is focused first, so OK saves the suggested times at once.
     val saveFocus = remember { FocusRequester() }
+    val tv = LocalIsTv.current
 
     FullScreenSheet(
         title = if (schedule != null) "Edit schedule" else "Record",
@@ -174,7 +175,8 @@ fun ScheduleFormSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .imePadding()
-                .padding(16.dp)
+                // TV: clear of the edges some TVs crop (APP-10).
+                .then(if (tv) Modifier.padding(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 27.dp) else Modifier.padding(16.dp))
                 .widthIn(max = 640.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

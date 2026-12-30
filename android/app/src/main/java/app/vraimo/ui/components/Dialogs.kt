@@ -182,6 +182,7 @@ fun FullScreenSheet(
     saveFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val tv = LocalIsTv.current
     Dialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -195,7 +196,8 @@ fun FullScreenSheet(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
+                    // TV: clear of the edges some TVs crop (APP-10).
+                    .then(if (tv) Modifier.padding(start = 48.dp, end = 48.dp, top = 27.dp, bottom = 8.dp) else Modifier.padding(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {

@@ -49,12 +49,12 @@ fun PlayerSurface(
     val buffering by controller.buffering.collectAsStateWithLifecycle()
     val reconnecting by controller.reconnecting.collectAsStateWithLifecycle()
     val errorMessage by controller.errorMessage.collectAsStateWithLifecycle()
+    val active by controller.active.collectAsStateWithLifecycle()
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    keepScreenOn = true
                     useController = false
                     isFocusable = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -63,7 +63,11 @@ fun PlayerSurface(
                     player = controller.player
                 }
             },
-            update = { view -> if (view.player !== controller.player) view.player = controller.player },
+            update = { view ->
+                if (view.player !== controller.player) view.player = controller.player
+                // Paused, the screen saver may start (spec PC-09).
+                view.keepScreenOn = active || loading
+            },
             onRelease = { it.player = null },
         )
         if (loading || buffering || reconnecting) VideoLoading(Modifier.align(Alignment.Center))

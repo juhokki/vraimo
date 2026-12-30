@@ -224,11 +224,17 @@ class PlaybackController(
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
 
+    /** Playing, or loading or reconnecting to play: the screen stays on (spec PC-09). */
+    private val _active = MutableStateFlow(false)
+    val active: StateFlow<Boolean> = _active.asStateFlow()
+
     private val _ui = MutableStateFlow(PlayerUiState())
     val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
 
     private fun publish() {
         _buffering.value = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+        _active.value = resuming || recovering || _reconnecting.value ||
+            (player.playWhenReady && player.playbackState.let { it == Player.STATE_BUFFERING || it == Player.STATE_READY })
         _ui.value = PlayerUiState(
             // Held while resuming after a reconnect: that isn't a pause.
             paused = !player.playWhenReady && !resuming,
@@ -253,8 +259,6 @@ class PlaybackController(
         player.seekTo(positionMs.coerceIn(0, duration))
         publish()
     }
-
-    fun skip(deltaMs: Long) = seekTo(player.currentPosition + deltaMs)
 
     /** Mutes this player only; the level itself is the device's hardware volume. */
     fun toggleMute() {
@@ -492,6 +496,7 @@ class PlaybackController(
         src = null
         player.stop()
         player.clearMediaItems()
+        publish()
     }
 
     /**
