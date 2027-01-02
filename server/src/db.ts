@@ -201,6 +201,10 @@ export const schedules = {
   byStatus(status: ScheduleStatus): Schedule[] {
     return db.prepare("SELECT * FROM schedules WHERE status = ? ORDER BY startTime").all(status) as Schedule[];
   },
+  /** How many are upcoming or being recorded. */
+  countActive(): number {
+    return db.prepare("SELECT COUNT(*) FROM schedules WHERE status IN ('scheduled', 'recording')").pluck().get() as number;
+  },
   findOverlap(startTime: string, endTime: string, excludeId?: number): Schedule | undefined {
     return db
       .prepare(

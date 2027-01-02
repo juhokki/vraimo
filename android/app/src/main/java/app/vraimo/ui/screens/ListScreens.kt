@@ -41,6 +41,7 @@ import app.vraimo.ui.common.RecordingsViewModel
 import app.vraimo.ui.common.ResState
 import app.vraimo.ui.common.SchedulesViewModel
 import app.vraimo.ui.common.rememberToast
+import app.vraimo.ui.common.liveStatusStore
 import app.vraimo.ui.common.vraimoViewModel
 import app.vraimo.ui.components.BtnStyle
 import app.vraimo.ui.components.CenterMessage
@@ -135,6 +136,7 @@ fun SchedulesScreen() {
     val loaded by vm.schedules.state.collectAsStateWithLifecycle()
     // Without the ones just removed (SCH-04), so the empty message shows at once too.
     val state = loaded.copy(data = loaded.data?.filter { it.id !in vm.gone })
+    val store = liveStatusStore()
     var editing by remember { mutableStateOf<Schedule?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
     val toast = rememberToast()
@@ -190,6 +192,7 @@ fun SchedulesScreen() {
                 toast(if (stopping) "Recording stopped" else "Schedule deleted")
                 removing = null
                 vm.schedules.refresh()
+                store.refresh() // The badge in the navigation (APP-11)
             },
         ) {
             DialogSummary(s.title, s.channelName, small = "${formatDateTime(s.startTime)} – ${formatTime(s.endTime)}")

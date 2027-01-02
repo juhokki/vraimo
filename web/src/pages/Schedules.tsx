@@ -4,6 +4,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ScheduleForm from "../components/ScheduleForm";
 import StatusBadge from "../components/StatusBadge";
 import { formatDateTime, formatDuration, formatTime } from "../format";
+import { useLiveStatus } from "../liveStatus";
 import { useToast } from "../toast";
 import type { Schedule } from "../types";
 import { useApi } from "../useApi";
@@ -16,6 +17,7 @@ export default function Schedules() {
   const [editing, setEditing] = useState<Schedule | null>(null);
   const [removing, setRemoving] = useState<Schedule | null>(null);
   const toast = useToast();
+  const { reload: reloadStatus } = useLiveStatus();
 
   const actions = (s: Schedule) => (
     <div className="actions">
@@ -117,6 +119,7 @@ export default function Schedules() {
             toast(removing.status === "recording" ? "Recording stopped" : "Schedule deleted");
             setRemoving(null);
             void reload();
+            void reloadStatus(); // The badge in the navigation (APP-11)
           }}
         >
           <div className="dialog-summary">

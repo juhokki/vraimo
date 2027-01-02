@@ -167,6 +167,8 @@ export interface LiveStatus {
   } | null;
   liveChannelId: number | null;
   live: LiveInfo | null;
+  /** Schedules that are upcoming or being recorded; missing from older servers. */
+  activeSchedules?: number;
 }
 
 export interface ScheduleDefaults {

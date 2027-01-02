@@ -13,17 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
@@ -31,14 +28,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.vraimo.ui.ChromeHidden
 import app.vraimo.ui.LocalChromeHidden
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
 import app.vraimo.ui.common.liveStatusStore
+import app.vraimo.ui.components.BadgedNavIcon
 import app.vraimo.ui.components.ToastHost
 import app.vraimo.ui.Tab
 import app.vraimo.ui.VraimoNavHost
@@ -50,10 +50,12 @@ import app.vraimo.ui.theme.VColors
 @Composable
 fun MobileShell() {
     val nav = rememberNavController()
-    val chromeHidden = remember { mutableStateOf(false) }
+    val chromeHidden = remember { ChromeHidden() }
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
-    PollLiveStatus(liveStatusStore())
+    val store = liveStatusStore()
+    PollLiveStatus(store)
+    val status by store.status.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(
         LocalChromeHidden provides chromeHidden,
@@ -78,7 +80,7 @@ fun MobileShell() {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(VColors.Border))
                     Row(Modifier.fillMaxWidth().height(60.dp)) {
                         Tab.entries.forEach { tab ->
-                            NavItem(tab.label, tab.icon, selected = tab == current) { nav.openTab(tab) }
+                            NavItem(tab.label, tab.icon, selected = tab == current, badge = if (tab == Tab.Schedules) status?.activeSchedules ?: 0 else 0) { nav.openTab(tab) }
                         }
                     }
                 }
@@ -88,7 +90,7 @@ fun MobileShell() {
 }
 
 @Composable
-private fun RowScope.NavItem(label: String, icon: ImageVector, selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit) {
+private fun RowScope.NavItem(label: String, icon: ImageVector, selected: Boolean, badge: Int, role: Role = Role.Tab, onClick: () -> Unit) {
     val color = if (selected) VColors.Primary else VColors.Muted
     Column(
         Modifier
@@ -98,7 +100,7 @@ private fun RowScope.NavItem(label: String, icon: ImageVector, selected: Boolean
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = color)
+        BadgedNavIcon(icon, color, badge)
         Text(label, color = color, fontSize = 12.sp)
     }
 }

@@ -134,6 +134,8 @@ export class DvbSubDecoder {
     const out: DisplaySet[] = [];
     if (data.length < 3 || data[0] !== 0x20 || data[1] !== 0x00) return out;
     let i = 2;
+    // Some providers' packets have the header more than once, one per ffmpeg copy on the way (spec CHD-15).
+    while (data[i] === 0x20 && data[i + 1] === 0x00) i += 2;
     while (i + 6 <= data.length && data[i] === 0x0f) {
       const type = data[i + 1];
       const pageId = u16(data, i + 2);

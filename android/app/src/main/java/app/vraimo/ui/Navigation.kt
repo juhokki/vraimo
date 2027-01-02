@@ -5,11 +5,11 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavBackStackEntry
@@ -89,18 +89,31 @@ fun NavHostController.openTab(tab: Tab) {
 /** Padding for normal page content; full-screen video ignores it. */
 val LocalScreenPadding = compositionLocalOf { PaddingValues() }
 
-/** Set while a screen shows full-screen video, so the shell hides its navigation. */
-val LocalChromeHidden = compositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
+/**
+ * Whether the shell hides its navigation: true while any screen shows full-screen video. Counted, as going from one
+ * player to another (CHD-11) composes the new screen before the old one is disposed.
+ */
+class ChromeHidden {
+    private var screens by mutableIntStateOf(0)
+    val value: Boolean get() = screens > 0
+
+    fun add() { screens++ }
+
+    fun remove() { screens-- }
+}
+
+val LocalChromeHidden = compositionLocalOf { ChromeHidden() }
 
 /** TV: bumped each time Channels is picked in the drawer, so the page goes back to its category list (spec CH-06). */
 val LocalChannelsReset = compositionLocalOf<State<Int>> { mutableIntStateOf(0) }
 
+/** Hides the shell's navigation while the calling screen is shown. */
 @Composable
-fun HideChrome(hidden: Boolean) {
+fun HideChrome() {
     val state = LocalChromeHidden.current
-    DisposableEffect(hidden) {
-        state.value = hidden
-        onDispose { state.value = false }
+    DisposableEffect(state) {
+        state.add()
+        onDispose { state.remove() }
     }
 }
 

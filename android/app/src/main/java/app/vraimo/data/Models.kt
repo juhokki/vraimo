@@ -141,6 +141,8 @@ data class LiveStatus(
     val recording: ActiveRecording? = null,
     val liveChannelId: Int? = null,
     val live: LiveInfo? = null,
+    /** Schedules that are upcoming or being recorded; none from older servers. */
+    val activeSchedules: Int = 0,
 )
 
 /** The shared live stream, as seen by this device (others/watching use the X-Client-Id header). */

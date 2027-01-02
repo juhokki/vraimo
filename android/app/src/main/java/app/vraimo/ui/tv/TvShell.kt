@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.tv.material3.LocalContentColor as TvLocalContentColor
 import androidx.compose.ui.res.painterResource
@@ -48,12 +49,15 @@ import androidx.tv.material3.ModalNavigationDrawer
 import androidx.tv.material3.NavigationDrawerItem
 import androidx.tv.material3.NavigationDrawerItemDefaults
 import app.vraimo.R
+import app.vraimo.ui.ChromeHidden
 import app.vraimo.ui.LocalChannelsReset
 import app.vraimo.ui.LocalChromeHidden
 import app.vraimo.ui.LocalScreenPadding
 import app.vraimo.ui.ShellBanners
 import app.vraimo.ui.common.PollLiveStatus
 import app.vraimo.ui.common.liveStatusStore
+import app.vraimo.ui.components.BadgedNavIcon
+import app.vraimo.ui.components.SchedulesBadge
 import app.vraimo.ui.components.ToastHost
 import app.vraimo.ui.Tab
 import app.vraimo.ui.VraimoNavHost
@@ -69,11 +73,13 @@ private val CLOSED_DRAWER_WIDTH = 80.dp
 @Composable
 fun TvShell() {
     val nav = rememberNavController()
-    val chromeHidden = remember { mutableStateOf(false) }
+    val chromeHidden = remember { ChromeHidden() }
     val channelsReset = remember { mutableIntStateOf(0) }
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination.currentTab()
-    PollLiveStatus(liveStatusStore())
+    val store = liveStatusStore()
+    PollLiveStatus(store)
+    val status by store.status.collectAsStateWithLifecycle()
     // Keeps screen state when full-screen video moves the host out of the drawer.
     val host = remember { movableContentOf { VraimoNavHost(nav, Modifier.fillMaxSize()) } }
     // APP-01: picking a page in the drawer moves focus into it, which closes the drawer. The page area holds focus
@@ -179,6 +185,7 @@ fun TvShell() {
                                     Spacer(Modifier.weight(1f))
                                 }
                                 val selected = tab == current
+                                val badge = if (tab == Tab.Schedules) status?.activeSchedules ?: 0 else 0
                                 NavigationDrawerItem(
                                     selected = selected,
                                     onClick = {
@@ -196,7 +203,8 @@ fun TvShell() {
                                         // Collapsed, the drawer uses one colour for all items; mark the current tab.
                                         // Otherwise follow the item's text colour (tv-material's content colour, not M3's).
                                         val tint = if (selected && value == DrawerValue.Closed) VColors.Primary else TvLocalContentColor.current
-                                        Icon(tab.icon, null, Modifier.size(24.dp), tint = tint)
+                                        // The number is on the icon while the label is hidden (APP-11).
+                                        BadgedNavIcon(tab.icon, tint, if (value == DrawerValue.Closed) badge else 0)
                                     },
                                     colors = NavigationDrawerItemDefaults.colors(
                                         containerColor = VColors.Surface,
@@ -211,7 +219,10 @@ fun TvShell() {
                                     ),
                                     shape = NavigationDrawerItemDefaults.shape(VShapes.Radius),
                                 ) {
-                                    Text(tab.label, color = TvLocalContentColor.current)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(tab.label, color = TvLocalContentColor.current)
+                                        SchedulesBadge(badge)
+                                    }
                                 }
                             }
                         }

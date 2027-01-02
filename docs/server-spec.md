@@ -305,6 +305,7 @@ depend on, written from their side.
     - `viewers` counts distinct devices.
     - `others` counts the devices other than the asking one (by `X-Client-Id`).
     - `watching` tells whether the asking device has a viewer.
+  - `activeSchedules`: the number of schedules ([SCH-01](#10-schedules)) that are `scheduled` or `recording`.
 
 ## 8. Live stream production
 

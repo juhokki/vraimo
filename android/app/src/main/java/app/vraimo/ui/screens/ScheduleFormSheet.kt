@@ -143,6 +143,7 @@ fun ScheduleFormSheet(
     suspend fun save(input: ScheduleInput) {
         form.save(api, input)?.let { saved ->
             toast(if (schedule != null) "Schedule saved" else "Scheduled \"${saved.title}\"")
+            store.refresh() // The badge in the navigation (APP-11)
             onSaved(saved)
         }
     }
@@ -219,7 +220,12 @@ fun ScheduleFormSheet(
 @Composable
 private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = VType.Label)
+        // TV: centred above the steppers, which are centred too (SF-01).
+        if (LocalIsTv.current) {
+            Text(label, Modifier.fillMaxWidth(), style = VType.Label, textAlign = TextAlign.Center)
+        } else {
+            Text(label, style = VType.Label)
+        }
         content()
     }
 }
@@ -305,7 +311,8 @@ private fun TvDateTimePicker(value: LocalDateTime, onChange: (LocalDateTime) -> 
                 width = 32.dp,
                 what = "hour",
             )
-            Text(":", style = VType.SectionTitle)
+            // The padding keeps the hour's + and the minute's − clearly apart.
+            Text(":", Modifier.padding(horizontal = 20.dp), style = VType.SectionTitle)
             Stepper(
                 label = value.minute.toString().padStart(2, '0'),
                 onMinus = { onChange(value.minusMinutes(1)) },

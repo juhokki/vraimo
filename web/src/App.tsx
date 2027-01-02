@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router";
 import ChannelSearch from "./components/ChannelSearch";
 import StatusBanner from "./components/StatusBanner";
-import { LiveStatusProvider } from "./liveStatus";
+import { LiveStatusProvider, useLiveStatus } from "./liveStatus";
 import Channels from "./pages/Channels";
 import Recordings from "./pages/Recordings";
 import Schedules from "./pages/Schedules";
@@ -20,6 +20,17 @@ const tabs = [
 
 const SEARCH_ICON = "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4";
 
+/** How many schedules are upcoming or being recorded, next to "Schedules" (spec APP-11). */
+function SchedulesBadge() {
+  const count = useLiveStatus().status?.activeSchedules ?? 0;
+  if (count === 0) return null;
+  return (
+    <span className="nav-badge" role="img" aria-label={`${count} upcoming or recording`}>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 export default function App() {
   return (
     <LiveStatusProvider>
@@ -36,6 +47,7 @@ export default function App() {
                     <path d={t.icon} />
                   </svg>
                   <span>{t.label}</span>
+                  {t.to === "/schedules" && <SchedulesBadge />}
                 </NavLink>
               ))}
               {/* Small screens: Search is a page of its own (large screens use the field in the top bar). */}

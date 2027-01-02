@@ -163,9 +163,11 @@ class PlaybackController(
             }.build(),
         ),
         BufferSeekableExtractorsFactory(
-            DefaultExtractorsFactory().setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS,
-            ),
+            DefaultExtractorsFactory()
+                .setTsExtractorFlags(
+                    DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS,
+                )
+                .setSubtitleParserFactory(DvbHeaderSubtitleParserFactory()),
         ),
     ).setLoadErrorHandlingPolicy(NoRetry)
 

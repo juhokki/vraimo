@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { toLocalInput } from "../format";
+import { useLiveStatus } from "../liveStatus";
 import { useToast } from "../toast";
 import type { LiveInfo, Schedule, ScheduleDefaults, ScheduleInput } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
@@ -33,6 +34,7 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<{ input: ScheduleInput; live: LiveInfo } | null>(null);
   const toast = useToast();
+  const { reload: reloadStatus } = useLiveStatus();
   const confirming = useRef(false);
   confirming.current = pending !== null;
 
@@ -74,6 +76,7 @@ export default function ScheduleForm({ channel, schedule, defaults, onClose, onS
     try {
       const saved = schedule ? await api.updateSchedule(schedule.id, input) : await api.createSchedule(input);
       toast(schedule ? "Schedule saved" : `Scheduled "${saved.title}"`);
+      void reloadStatus(); // The badge in the navigation (APP-11)
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

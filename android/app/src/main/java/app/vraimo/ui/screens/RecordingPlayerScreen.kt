@@ -68,7 +68,7 @@ fun RecordingPlayerScreen(recordingId: Int, onBack: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.pause() }
 
     // Only the full-screen player: no app chrome, immersive on phones; Back leaves.
-    HideChrome(true)
+    HideChrome()
     if (tv) BackHandler(onBack = onBack) else FullscreenEffect(true, onBack)
 
     val playing = vm.session != null

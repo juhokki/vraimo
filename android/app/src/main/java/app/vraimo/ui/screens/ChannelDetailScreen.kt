@@ -134,7 +134,7 @@ fun ChannelDetailScreen(
     }
 
     // The channel page is only the full-screen player (spec CHD-01): no app chrome, immersive on phones.
-    HideChrome(true)
+    HideChrome()
     val chromeHidden = LocalChromeHidden.current.value
     val awaitingAutoplay = autoplay && !vm.autoplayHandled
     // Set by Back: stay black while the screen animates away, so stopping the stream doesn't flash anything.

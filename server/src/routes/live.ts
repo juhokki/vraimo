@@ -1,5 +1,6 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
+import { schedules } from "../db.js";
 import { HttpError } from "../http.js";
 import { leaveLive, liveChannelId, LiveBusyError, LiveConflictError, liveInfo, startLive } from "../live.js";
 import { activeRecording } from "../scheduler.js";
@@ -30,6 +31,7 @@ router.get("/status", (req, res) => {
     recording: rec,
     liveChannelId: liveChannelId(),
     live: liveInfo(clientId(req)),
+    activeSchedules: schedules.countActive(),
   });
 });
 

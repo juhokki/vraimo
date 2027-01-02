@@ -13,7 +13,6 @@ import androidx.media3.exoplayer.hls.HlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ForwardingExtractorInput
-import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 
@@ -29,7 +28,7 @@ import androidx.media3.extractor.ts.TsExtractor
 @OptIn(UnstableApi::class)
 class MultiTrackHlsExtractorFactory : HlsExtractorFactory {
     private val fallback = DefaultHlsExtractorFactory()
-    private val subtitleParserFactory = DefaultSubtitleParserFactory()
+    private val subtitleParserFactory = DvbHeaderSubtitleParserFactory()
 
     override fun createExtractor(
         uri: Uri,
@@ -56,20 +55,60 @@ class MultiTrackHlsExtractorFactory : HlsExtractorFactory {
             payloadReaders,
             TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
         )
-        return UnknownLengthChunkExtractor(BundledHlsMediaChunkExtractor(extractor, format, timestampAdjuster))
+        return SegmentChunkExtractor(BundledHlsMediaChunkExtractor(extractor, format, timestampAdjuster))
     }
 
     override fun getOutputTextFormat(sourceFormat: Format): Format = fallback.getOutputTextFormat(sourceFormat)
 }
 
 /**
- * Outside HLS mode, TsExtractor reads a stream's duration by seeking to its end when the input's length is known,
- * which an HLS segment can't do. Hiding the length keeps it reading straight through.
+ * Makes segments readable outside HLS mode:
+ * - TsExtractor reads a stream's duration by seeking to its end when the input's length is known, which an HLS
+ *   segment can't do. Hiding the length keeps it reading straight through.
+ * - It drops a packet whose continuity counter repeats its stream's previous one. Each segment starts its counters
+ *   again, so now and then a segment's first packet of a stream would go: a subtitle, or the start of a keyframe.
+ *   The packets are numbered on across segments instead.
  */
 @OptIn(UnstableApi::class)
-private class UnknownLengthChunkExtractor(private val inner: HlsMediaChunkExtractor) : HlsMediaChunkExtractor by inner {
+private class SegmentChunkExtractor(private val inner: HlsMediaChunkExtractor) : HlsMediaChunkExtractor by inner {
+    /** Last counter given per PID. This extractor is reused for the segments that follow each other. */
+    private val counters = IntArray(PID_COUNT)
+    private var pid = 0
+
     override fun read(extractorInput: ExtractorInput): Boolean =
         inner.read(object : ForwardingExtractorInput(extractorInput) {
             override fun getLength(): Long = C.LENGTH_UNSET.toLong()
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                // The server's segments are whole TS packets from their first byte.
+                val at = (position % TS_PACKET_SIZE).toInt()
+                val read = super.read(buffer, offset, length)
+                if (read > 0) renumber(buffer, offset, read, at)
+                return read
+            }
         })
+
+    /** Numbers the packets in [count] bytes of [data] from [offset], which start [at] bytes into a packet. */
+    private fun renumber(data: ByteArray, offset: Int, count: Int, at: Int) {
+        var packet = -at
+        while (packet < count) {
+            // A packet's header may be split between two reads.
+            if (packet + 1 in 0 until count) pid = (data[offset + packet + 1].toInt() and 0x1F) shl 8
+            if (packet + 2 in 0 until count) pid = (pid and 0x1F00) or (data[offset + packet + 2].toInt() and 0xFF)
+            if (packet + 3 in 0 until count) {
+                val flags = data[offset + packet + 3].toInt()
+                // Only packets with a payload count.
+                if (flags and 0x10 != 0) {
+                    counters[pid] = (counters[pid] + 1) and 0xF
+                    data[offset + packet + 3] = ((flags and 0xF0) or counters[pid]).toByte()
+                }
+            }
+            packet += TS_PACKET_SIZE
+        }
+    }
+
+    private companion object {
+        const val TS_PACKET_SIZE = TsExtractor.TS_PACKET_SIZE
+        const val PID_COUNT = 0x2000
+    }
 }

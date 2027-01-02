@@ -48,12 +48,19 @@ client disagree, raise it and fix one of them.
   and that category's guide beside the list as when returning to it (CH-06).
   On TV the open drawer covers part of the page, which doesn't move or change size, and pages change
   without an animation, so the remote works again at once after a page change (e.g. Back from a player).
+- [ ] **APP-11 Schedules badge.** While there are upcoming or running recordings (schedules with status
+  scheduled or recording, not failed or cancelled), the navigation shows their number in a small round badge in
+  the primary colour next to "Schedules": after the label, or on the icon's top right corner where the label is
+  below the icon (phones) or hidden (the closed TV drawer). With none there is no badge, and more than 99 shows
+  "99+". The number is `activeSchedules` in the live status (APP-03); fetch the status again right after saving,
+  deleting or stopping a schedule, so the badge changes at once. Screen readers hear "‹n› upcoming or
+  recording". An older server that doesn't send the number gives no badge.
 - [ ] **APP-02 Client id.** On first run, generate a random UUID v4 and store it permanently on the
   device. Send it as the `X-Client-Id` header on every API request. If storage is unavailable, keep one id
   for the lifetime of the app session. The server uses it to tell "this device" from "another device".
 - [ ] **APP-03 Live status.** Poll `GET /api/live/status` every 5 seconds while the app is open, and share
-  the result between all pages. It tells the client whether a recording is running and who is watching
-  live TV.
+  the result between all pages. It tells the client whether a recording is running, who is watching
+  live TV and how many schedules are upcoming or running (APP-11).
 - [ ] **APP-04 Recording banner.** While a recording is running, every page shows a banner:
   "Recording ‹title› · ‹channel›". The channel name is left out when it equals the title. The banner has a
   "Watch recording" button that opens the [recording player](#9-recording-player-page). Hide the banner on
@@ -338,6 +345,8 @@ whole screen with the video, immersive and in landscape on phones.
     is available again when the recording ends." It has a "Watch recording" button. The notice disappears
     when the recording ends, when live TV starts again, or when the user switches channel. It must not come
     back for a later recording.
+  - Either way the recording's player opens full screen, like from Recordings: the app's navigation stays
+    hidden.
 - [ ] **CHD-12 Stream restarted for new tracks.** If the player gets 410 with the reason
   `Audio track changed` (the channel's audio tracks changed while the stream ran, so the server restarted it
   with the new ones), load the track lists again and rejoin silently with CHD-04. Don't show an error.
@@ -405,6 +414,11 @@ are called "Audio".
     (ignoring closed-caption tracks). The choice is saved per channel, so other devices start with it the
     next time they play the channel; devices already watching keep theirs. On the web, newly chosen
     subtitles may appear only from the next video segment (a few seconds later).
+  - Some providers' DVB subtitle packets start with the header `20 00` more than once (every ffmpeg copy of
+    such a packet adds one more). Skip every repeat of it: these packets show the current line again right after
+    clearing it, so otherwise lines disappear early.
+  - In HLS, each segment starts its MPEG-TS packet counters again. Don't take a segment's first packet for a
+    duplicate because its counter repeats the one before: a subtitle, or the start of a keyframe, would be lost.
   - "Cancel", Escape, Back and tapping outside close the dialog without saving. A failed save shows the
     error in the dialog and keeps it open.
 - [ ] **CHD-16 Track names.** Derive names from the track's language code and flags:
@@ -446,6 +460,8 @@ Creates or edits a schedule. It is opened from the channel page's Record button 
   - The save button has focus when the dialog opens, so Enter or OK saves the suggested times at once.
   - On TV, each date and time is set with − and + buttons: the day on one row, the hour and minute on the
     next. Both rows are the same width (their first − and last + line up), centred in the dialog.
+    The "Start" and "End" labels are centred above them. A clear gap separates the hour from the minute, so
+    the hour's + and the minute's − don't read as one group.
   - Send `durationMinutes` = end − start in whole minutes.
 - [ ] **SF-02 Filled in from a programme.** Title = programme title. Start = the programme's start, or now
   if it has already started. End = the programme's end, rounded up to a whole minute after the start (at
@@ -686,6 +702,7 @@ describes everything the server does.
   - `liveChannelId`
   - `live`: `{ channelId, channelName, viewers, others, watching }` or null.
     `others` and `watching` are worked out from the `X-Client-Id` of the request.
+  - `activeSchedules`: how many schedules are `scheduled` or `recording`
 
 ### Stream stop reasons
 

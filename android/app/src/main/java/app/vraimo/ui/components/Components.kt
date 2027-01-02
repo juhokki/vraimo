@@ -1,5 +1,12 @@
 package app.vraimo.ui.components
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -225,6 +232,48 @@ fun Pill(text: String, bg: Color, fg: Color, shape: Shape = VShapes.Pill) {
 
 @Composable
 fun LiveBadge() = Pill("Live", VColors.Danger, Color.White, VShapes.Badge)
+
+/**
+ * How many schedules are upcoming or being recorded (spec APP-11, .nav-badge); nothing for 0. The ring in the
+ * navigation's background colour sets it apart from the icon, or a focused item, behind it.
+ */
+@Composable
+fun SchedulesBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    Box(
+        modifier
+            .background(VColors.Surface, CircleShape)
+            .padding(2.dp)
+            .background(VColors.Primary, CircleShape)
+            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+            .padding(horizontal = 5.dp)
+            .clearAndSetSemantics { contentDescription = "$count upcoming or recording" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            if (count > 99) "99+" else "$count",
+            color = VColors.PrimaryText,
+            style = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold),
+            maxLines = 1,
+        )
+    }
+}
+
+/** A navigation icon with the [SchedulesBadge] on its top right corner; the badge doesn't change its size. */
+@Composable
+fun BadgedNavIcon(icon: ImageVector, tint: Color, badge: Int) {
+    Box(Modifier.size(24.dp)) {
+        Icon(icon, null, Modifier.size(24.dp), tint = tint)
+        SchedulesBadge(
+            badge,
+            // On the corner; a wide number moves left, as the closed TV drawer cuts off 16 dp past the icon.
+            Modifier.layout { measurable, _ ->
+                val p = measurable.measure(Constraints())
+                layout(0, 0) { p.place(minOf(15.dp.roundToPx(), 39.dp.roundToPx() - p.width), -8.dp.roundToPx()) }
+            },
+        )
+    }
+}
 
 /** .rec-dot — pulses unless [pulse] is false (.static). */
 @Composable
