@@ -2,6 +2,7 @@
   "name": "vraimo",
   "private": true,
   "version": "0.8.0",
+  "license": "MIT",
   "workspaces": [
     "server",
     "web"
@@ -14,14 +15,14 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "concurrently": "^9.1.0",
+    "concurrently": "^10.1.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "typescript-eslint": "^8.76.0"
   },
   "allowScripts": {
-    "better-sqlite3@12.11.1": true,
+    "better-sqlite3@13.2.0": false,
     "esbuild@0.28.2": true
   }
 }

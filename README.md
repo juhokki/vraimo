@@ -6,7 +6,7 @@ IPTV player that runs on a Node.js server and serves multiple clients. The goal 
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 22.22+
 - ffmpeg on `PATH` (or set `ffmpegPath` in config)
 
 ## Setup
@@ -112,3 +112,7 @@ The emulator's hardware video decoder (`c2.goldfish.h264.decoder`) may fail to p
 - If the stream breaks, ffmpeg is restarted and output is appended to the same file until the scheduled end.
 - Files are written as `*.ts.partial` while recording and renamed to `.ts` when finished.
 - Finished recordings are prepared for browser playback in the background: H.264 + AAC/MP3 recordings play directly from the original file (a small playlist in `dataDir/vod`); others get an AAC-audio copy in `dataDir/vod` (about the size of the recording).
+
+## License
+
+[MIT](LICENSE)

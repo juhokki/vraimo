@@ -144,5 +144,9 @@ the problem and deploy again (or deploy the previous release) before the server 
 - **The restart asks for a password, or fails with `Interactive authentication required`**: no polkit or
   sudoers rule; see step 3.
 - **`git fetch` fails on the server**: the server can't reach the repository's remote.
-- **`npm ci` fails building `better-sqlite3`**: the server needs build tools (`build-essential`, `python3`)
-  for its Node version.
+- **`npm ci` fails building `better-sqlite3`**: it comes with ready-made binaries, and `allowScripts` in
+  `package.json` turns its build step off. npm versions that don't know `allowScripts` still run the step, which
+  needs build tools (`build-essential`, `python3`).
+- **The server doesn't start and the log says `GLIBC_2.34' not found`**: the system is too old for the ready-made
+  `better-sqlite3` binary. Install the build tools and run `npm run build-release` in
+  `node_modules/better-sqlite3`.
